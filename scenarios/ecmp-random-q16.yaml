@@ -1,0 +1,10 @@
+# Each flow split over 16 QPs with their own source ports.
+collective: ring_allreduce
+order: flat
+bytes: 4194304
+qps_per_flow: 16
+warmup: 5
+iterations: 25
+cc_profile: nocc-deep
+sport_mode: random
+seeds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]

@@ -1,0 +1,9 @@
+# AllToAll with half uplink bandwidth and random source ports.
+collective: alltoall
+bytes: 4194304
+warmup: 5
+iterations: 25
+cc_profile: nocc-deep
+sport_mode: random
+oversub: 2
+seeds: [1, 2, 3, 4, 5]

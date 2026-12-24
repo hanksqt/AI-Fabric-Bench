@@ -1,0 +1,10 @@
+# All four cross-rail flows forced onto one uplink.
+collective: ring_allreduce
+order: flat
+bytes: 4194304
+qps_per_flow: 1
+warmup: 5
+iterations: 25
+cc_profile: nocc-deep
+sport_mode: worst
+seeds: [1, 2, 3]
