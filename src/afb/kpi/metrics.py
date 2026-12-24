@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from collections import Counter, defaultdict
 from collections.abc import Iterator, Mapping, Sequence
-from statistics import median
+from pathlib import Path
+from statistics import fmean, median
 from typing import Any
 
-from afb.collectives.schedule import MS, Scenario
-from afb.kpi.roofline import HEADERS
+from afb.collectives.schedule import MS, RANKS, Scenario
+from afb.kpi.roofline import HEADERS, roofline_s
+from afb.kpi.stats import percentile, summary
+from afb.lab.gen import Fabric
 from afb.wire.bth import PAYLOAD
 
 BIN_NS = 100_000_000
@@ -33,6 +37,47 @@ def convergence_ns(
 
 
 type Results = Mapping[int, Mapping[str, Any]]
+
+
+def iteration_times_ns(
+    transfers: Sequence[Mapping[str, Any]], results: Results, t_start_ns: int
+) -> list[int]:
+    """Wall-clock time of every iteration, from last receive to last receive on any rank."""
+    iteration_of = {t["id"]: t["iteration"] for t in transfers}
+    ends = dict.fromkeys(iteration_of.values(), 0)
+    arrived = {i: at for result in results.values() for i, at in result.get("received", [])}
+    for i, iteration in iteration_of.items():
+        if i not in arrived:
+            raise ValueError(f"iteration {iteration} never finished: transfer {i} is missing")
+        ends[iteration] = max(ends[iteration], arrived[i])
+    marks = [t_start_ns, *(ends[i] for i in sorted(ends))]
+    return [b - a for a, b in zip(marks, marks[1:], strict=False)]
+
+
+def busbw_factor(collective: str, n: int) -> float:
+    """nccl-tests: bus bandwidth over S / t, the wire speed the algorithm needs per rank."""
+    return {"ring_allreduce": 2 * (n - 1) / n, "alltoall": (n - 1) / n}[collective]
+
+
+def jfi(loads: Sequence[float]) -> float | None:
+    """Jain's fairness index: 1 when all links carry the same, 1/N when one carries all."""
+    squares = sum(x * x for x in loads)
+    return sum(loads) ** 2 / (len(loads) * squares) if squares else None
+
+
+def mmr(loads: Sequence[float]) -> float | None:
+    """Load of the busiest link over the mean load."""
+    return max(loads) * len(loads) / sum(loads) if sum(loads) else None
+
+
+def histogram_percentile(bins: Mapping[str, int], p: float, width: float) -> float | None:
+    """Upper edge of the bin that holds the p-th percentile."""
+    left = sum(bins.values()) * p / 100
+    for i, n in sorted((int(i), n) for i, n in bins.items()):
+        left -= n
+        if left <= 0:
+            return (i + 1) * width
+    return None
 
 
 def per_qp(results: Results) -> Iterator[tuple[dict[str, Any], dict[str, Any]]]:
@@ -70,3 +115,107 @@ def convergence_s(results: Results, scn: Scenario, rate_bps: int) -> float | Non
     fair = rate_bps / 8 * BIN_NS / 1e9 / len(flows)
     found = convergence_ns(flows, fair, scn.join_ms * MS, scn.duration_ms * MS)
     return None if found is None else found / 1e9
+
+
+def queue_depths(folder: Path, from_ns: int, to_ns: int) -> dict[str, dict[str, float]]:
+    """p99 and peak data queue in bytes per switch port, from the 20 ms samples."""
+    depths: dict[str, list[int]] = defaultdict(list)
+    for path in sorted(folder.glob("queues-*.csv")):
+        node = path.stem.removeprefix("queues-")
+        with path.open() as lines:
+            next(lines)
+            for line in lines:
+                at, dev, name, backlog, _ = line.split(",", 4)
+                if name == "data" and from_ns <= int(at) <= to_ns:
+                    depths[f"{node} {dev}"].append(int(backlog))
+    return {port: {"p99": percentile(v, 99), "peak": max(v)} for port, v in depths.items()}
+
+
+# What the numbers of a run are (spec Section 6.2). Every KPI below is in here.
+LABELS = {
+    "jct_s": "[REAL] clock, [EMULATED] traffic",
+    "jct": "[REAL] clock, [EMULATED] traffic",
+    "roofline_s": "[EMULATED]",
+    "jct_ratio": "[EMULATED]",
+    "comm_ratio": "[EMULATED]",
+    "algbw_bps": "[EMULATED]",
+    "busbw_bps": "[EMULATED]",
+    "busbw_over_line": "[EMULATED]",
+    "busbw_over_b_eff": "[EMULATED]",
+    "uplinks": "[REAL]",
+    "drops": "[REAL]",
+    "ecn_marks": "[REAL]",
+    "queues": "[REAL]",
+    "ce_seen": "[REAL]",
+    "agents": "[EMULATED]",
+    "ooo_per_s": "[EMULATED]",
+    "delay_us": "[REAL] clock",
+    "ce_to_rate_cut_median_ns": "[EMULATED]",
+    "convergence_s": "[EMULATED]",
+}
+
+
+def run_kpis(
+    folder: Path, run: Mapping[str, Any], job: Mapping[str, Any], results: Results, fabric: Fabric
+) -> dict[str, Any]:
+    """Every KPI of one finished run."""
+    scn, rate, start = Scenario(**run["scenario"]), run["rate_bps"], job["t_start_ns"]
+    end = max((at for r in results.values() for _, at in r["received"]), default=0)
+    end = max(end, job["stop_ns"] or 0)
+    kpi: dict[str, Any] = {}
+
+    if scn.collective == "converge":
+        kpi["convergence_s"] = convergence_s(results, scn, rate)
+    else:
+        times = [t / 1e9 for t in iteration_times_ns(job["transfers"], results, start)]
+        measured = times[scn.warmup :]
+        compute, best = scn.compute_ms / 1000, roofline_s(scn, rate)
+        mean = fmean(measured)
+        kpi |= {
+            "jct_s": measured,
+            "jct": summary(measured),
+            "roofline_s": best,
+            "jct_ratio": mean / (best + compute),  # compute on both sides, as the draft has it
+            "comm_ratio": (mean - compute) / best,  # communication alone
+        }
+        if scn.collective != "incast":
+            algbw = scn.bytes * 8 / (mean - compute)
+            busbw = algbw * busbw_factor(scn.collective, RANKS)
+            kpi |= {
+                "algbw_bps": algbw,
+                "busbw_bps": busbw,
+                "busbw_over_line": busbw / rate,
+                # B_eff is the payload rate the roofline allows, so this is 1 / comm_ratio
+                "busbw_over_b_eff": best / (mean - compute),
+            }
+
+    before, after = run["counters_before"]["queues"], run["counters_after"]["queues"]
+
+    def grew(node: str, dev: str, key: str) -> int:
+        then, now = before[node][dev]["data"], after[node][dev]["data"]
+        return int(now.get(key, 0) - then.get(key, 0))
+
+    ports = [(node, dev) for node in fabric.switches for dev in after[node]]
+    kpi["uplinks"] = {}
+    for leaf in fabric.leaves:
+        loads = [grew(leaf.name, k.leaf_if, "bytes") for k in fabric.leaf_ports(leaf.name)[0]]
+        kpi["uplinks"][leaf.name] = {"bytes": loads, "mmr": mmr(loads), "jfi": jfi(loads)}
+    for name, key in (("drops", "drops"), ("ecn_marks", "marked")):
+        kpi[name] = {f"{n} {d}": count for n, d in ports if (count := grew(n, d, key))}
+
+    totals: Counter[str] = Counter()
+    for requester, responder in per_qp(results):
+        for q in (requester, responder):
+            totals.update({k: v for k, v in q.items() if isinstance(v, int)})
+    names = ("tx_packets", "retx_packets", "naks_rx", "rto_events", "cnps_sent", "cnps_rx")
+    kpi["agents"] = {k: totals[k] for k in (*names, "ooo_drops", "dup_drops")}
+    kpi["ce_seen"] = totals["ce_seen"]
+    kpi["ooo_per_s"] = totals["ooo_drops"] / ((end - start) / 1e9)
+    kpi["ce_to_rate_cut_median_ns"] = ce_to_rate_cut_ns(results)
+
+    delays: Counter[str] = Counter()
+    for r in results.values():
+        delays.update(r["delay_bins_10us"])
+    kpi["delay_us"] = {f"p{p}": histogram_percentile(delays, p, 10) for p in (50, 99)}
+    kpi["queues"] = queue_depths(folder, start, end)
+    return kpi

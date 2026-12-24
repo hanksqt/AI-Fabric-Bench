@@ -1,0 +1,10 @@
+# The uncongested baseline: a ring whose server-to-server hops all stay on one leaf.
+collective: ring_allreduce
+order: rail
+bytes: 4194304
+qps_per_flow: 1
+warmup: 5
+iterations: 100
+cc_profile: paper
+sport_mode: random
+seeds: [1, 2, 3, 4, 5]

@@ -5,7 +5,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-COLLECTIVES = ("incast", "converge")
+COLLECTIVES = ("ring_allreduce", "alltoall", "incast", "converge")
+RANKS = 8  # every GPU of the fabric takes part in a ring or an AllToAll
 CC_PROFILES = ("nocc", "nocc-deep", "late", "paper", "tuned")
 SPORT_MODES = ("random",)
 CONTROL_QP = 255  # incast tokens; single control packets, never acknowledged
@@ -47,6 +48,8 @@ class Scenario:
     iterations: int = 1  # measured ones, after the warm-up
     warmup: int = 0
     compute_ms: int = 0
+    order: str = "rail"  # rings only
+    qps_per_flow: int = 1
     senders: tuple[int, ...] = ()
     target: int = 0
     joiners: tuple[int, ...] = ()  # converge: these start join_ms later
@@ -64,16 +67,24 @@ class Scenario:
         need(self.collective in COLLECTIVES, "collective")
         need(self.cc_profile in CC_PROFILES, "cc_profile")
         need(self.sport_mode in SPORT_MODES, "sport_mode")
+        need(self.order in ("rail", "flat"), "order")
+        need(1 <= self.qps_per_flow <= 16, "qps_per_flow")
         need(self.iterations >= 1, "iterations")
         need(self.warmup >= 0 and self.compute_ms >= 0, "warmup")
         if self.collective == "converge":
             need(self.duration_ms > self.join_ms >= 0, "duration_ms")
         else:
-            need(self.bytes > 0 and self.bytes % 4 == 0, "bytes")
+            parts = RANKS * self.qps_per_flow if self.collective != "incast" else 1
+            need(self.bytes > 0 and self.bytes % (4 * parts) == 0, "bytes")
         if self.collective in ("incast", "converge"):
             everyone = self.senders + self.joiners
             need(bool(self.senders) and len(set(everyone)) == len(everyone), "senders")
             need(self.target not in everyone, "target")
+
+
+def ring_order(order: str, ranks: Sequence[int]) -> list[int]:
+    """rail turns every second server around, so hops between servers stay on one leaf."""
+    return [r ^ (r >> 1 & 1) if order == "rail" else r for r in ranks]
 
 
 def schedule(scn: Scenario, ranks: Sequence[int], rate_bps: int = 0) -> list[Transfer]:
@@ -95,6 +106,36 @@ def schedule(scn: Scenario, ranks: Sequence[int], rate_bps: int = 0) -> list[Tra
             add(src, scn.target, endless)
         for src in scn.joiners:
             add(src, scn.target, endless, compute_ns=scn.join_ms * MS)
+        return out
+
+    if scn.collective in ("ring_allreduce", "alltoall"):
+        n, qps = len(ranks), scn.qps_per_flow
+        if scn.collective == "ring_allreduce":
+            ring = ring_order(scn.order, ranks)
+            flows = [(r, ring[(i + 1) % n]) for i, r in enumerate(ring)]
+            steps = 2 * (n - 1)
+        else:
+            flows = [(a, b) for a in ranks for b in ranks if a != b]
+            steps = 1
+        # What each rank received in the step before. Its next sends wait for all of it.
+        got: dict[int, tuple[int, ...]] = dict.fromkeys(ranks, ())
+        for i in range(scn.warmup + scn.iterations):
+            for step in range(steps):
+                now: dict[int, tuple[int, ...]] = dict.fromkeys(ranks, ())
+                for src, dst in flows:
+                    for q in range(qps):
+                        part = add(
+                            src,
+                            dst,
+                            scn.bytes // n // qps,
+                            q=q,
+                            deps=got[src],
+                            iteration=i,
+                            step=step,
+                            compute_ns=scn.compute_ms * MS if step == 0 else 0,
+                        )
+                        now[dst] += (part,)
+                got = now
         return out
 
     arrived: tuple[int, ...] = ()

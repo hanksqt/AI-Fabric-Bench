@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 
 REFERENCE_BPS = 40_000_000_000
+RTO_REFERENCE_NS = 250_000  # retransmission timeout, not part of DCQCN but scaled with it
 
 
 @dataclass(frozen=True, slots=True)

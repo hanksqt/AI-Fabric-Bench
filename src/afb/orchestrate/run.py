@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import asdict, fields
 from datetime import datetime
 from pathlib import Path
@@ -18,17 +20,19 @@ import yaml
 from afb import ROOT, RUNS
 from afb.agent.loop import CONTROL_SPORT
 from afb.collectives.schedule import CONTROL_QP, Scenario, Transfer, schedule
-from afb.dcqcn.profiles import PROFILES, Profile, scale_time, scaled
+from afb.dcqcn.profiles import PROFILES, RTO_REFERENCE_NS, Profile, scale_time, scaled
 from afb.kpi import metrics
 from afb.kpi.roofline import roofline_s
 from afb.lab import counters, tc
-from afb.lab.calibrate import current_rate, start_module
-from afb.lab.frrjson import require_nodes
+from afb.lab.calibrate import current_rate, finish, owner, start_module
+from afb.lab.checks_bgp import kernel_multipath_width
+from afb.lab.frrjson import output, require_nodes
 from afb.lab.gen import Fabric, load_fabric
 from afb.lab.probe import choose_sports
+from afb.orchestrate.validate import load_run, validate
 
 START_DELAY_S = 2.0
-RTO_REFERENCE_NS = 250_000
+SAMPLE_MS = 20
 
 
 def load_scenario(name: str, fabric: Fabric) -> Scenario:
@@ -132,8 +136,9 @@ def execute(fabric: Fabric, job: dict[str, Any]) -> dict[int, dict[str, Any]]:
 
 def _read_result(folder: Path, rank: int, stderr: str) -> dict[str, Any]:
     path = folder / f"rank{rank}.json"
-    if not path.exists():
-        return {"rank": rank, "errors": [f"no result file: {stderr.strip() or 'agent died'}"]}
+    if not path.exists():  # write it down: validate() only sees what is in the folder
+        dead = {"rank": rank, "errors": [f"no result file: {stderr.strip() or 'agent died'}"]}
+        path.write_text(json.dumps(dead) + "\n")
     result: dict[str, Any] = json.loads(path.read_text())
     return result
 
@@ -146,7 +151,7 @@ def snapshot(fabric: Fabric) -> dict[str, Any]:
         udp = pool.map(counters.snmp_udp, [g.name for g in fabric.gpus])
         return {
             "queues": dict(zip(fabric.nodes, queues, strict=True)),
-            "uplink_tx_bytes": {
+            "tx_bytes": {
                 node: {dev: s["tx"]["bytes"] for dev, s in stats.items() if dev.startswith("eth")}
                 for node, stats in zip(fabric.switches, links, strict=True)
             },
@@ -159,7 +164,69 @@ def git_commit() -> str:
     return subprocess.run(describe, capture_output=True, text=True, cwd=ROOT).stdout.strip()
 
 
-def run(scn: Scenario, seed: int) -> Path:
+def fingerprint(*paths: str) -> str:
+    """One hash over every file below these paths."""
+    digest = hashlib.sha256()
+    for path in paths:
+        root = ROOT / path
+        if not root.exists():
+            raise FileNotFoundError(root)
+        files = sorted(root.rglob("*")) if root.is_dir() else [root]
+        for f in files:
+            if f.is_file() and "__pycache__" not in f.parts:
+                digest.update(f"{f.relative_to(ROOT)}\n".encode() + f.read_bytes())
+    return digest.hexdigest()[:16]
+
+
+def lab_code() -> str:
+    """The network a run went through: topology, images, shaping."""
+    # Not all of lab/: containerlab keeps its own state there, which changes on every deploy.
+    lab = ("lab/fabric.yaml", "lab/afb.clab.yml", "lab/configs")
+    return fingerprint(*lab, "images", "src/afb/lab/tc.py")
+
+
+def run_code() -> str:
+    """Everything of ours that shapes the traffic. Reports and KPIs are not in it."""
+    parts = ("wire", "transport", "dcqcn", "collectives", "agent", "sampler")
+    return fingerprint(*(f"src/afb/{p}" for p in parts), "src/afb/lab/probe.py")
+
+
+def kpi_code() -> str:
+    return fingerprint("src/afb/kpi", "src/afb/orchestrate/validate.py")
+
+
+def ecmp_widths(fabric: Fabric) -> dict[str, int]:
+    """Next hops of each leaf toward the other leaf, the smallest over all remote GPUs."""
+    widths = {}
+    for leaf in fabric.leaves:
+        routes = json.loads(output(leaf.name, ["ip", "-j", "route", "show"]))
+        remote = [f"{g.leaf_ip}/31" for g in fabric.gpus if g.leaf != leaf.name]
+        widths[leaf.name] = min(kernel_multipath_width(routes, prefix) for prefix in remote)
+    return widths
+
+
+@contextmanager
+def samplers(fabric: Fabric, run_id: str) -> Iterator[None]:
+    """One queue sampler per switch; closing its input ends it, even if we crash."""
+    procs = {
+        sw: start_module(
+            sw,
+            "afb.sampler",
+            f"--out=/afb-run/{run_id}/queues-{sw}.csv",
+            f"--owner={owner()}",
+            f"--period-ms={SAMPLE_MS}",
+            stdin=True,
+        )
+        for sw in fabric.switches
+    }
+    try:
+        yield
+    finally:
+        for sw, proc in procs.items():
+            finish(sw, proc, 30)
+
+
+def run_once(scn: Scenario, seed: int) -> Path:
     """Run one scenario with one seed on the lab. Returns the folder with run.json."""
     fabric, rate = load_fabric(), current_rate()
     require_nodes(fabric.nodes)
@@ -177,6 +244,7 @@ def run(scn: Scenario, seed: int) -> Path:
     )
     profile = PROFILES.get(scn.cc_profile)
     iteration_s = roofline_s(scn, rate) + scn.compute_ms / 1000
+    before = snapshot(fabric)
     job = make_job(
         f"{scn.id}-s{seed}-{datetime.now():%Y%m%dT%H%M%S}",
         transfers,
@@ -187,35 +255,95 @@ def run(scn: Scenario, seed: int) -> Path:
         dcqcn=scaled(profile, rate) if profile else None,
         duration_ms=scn.duration_ms,
     )
-    before, cpu = snapshot(fabric), counters.cpu_times()
-    results = execute(fabric, job)
-    idle, after = counters.idle_fraction(cpu, counters.cpu_times()), snapshot(fabric)
-
     folder: Path = RUNS / job["run_id"]
-    kpi: dict[str, Any] = {"ce_to_rate_cut_median_ns": metrics.ce_to_rate_cut_ns(results)}
-    if scn.collective == "converge":
-        kpi["convergence_s"] = metrics.convergence_s(results, scn, rate)
+    folder.mkdir(parents=True)
+    with samplers(fabric, job["run_id"]):
+        cpu = counters.cpu_times()
+        execute(fabric, job)
+        idle = counters.idle_fraction(cpu, counters.cpu_times())
     record = {
         "run_id": job["run_id"],
         "scenario": asdict(scn),
         "seed": seed,
         "rate_bps": rate,
         "git_commit": git_commit(),
+        "lab_code": lab_code(),
+        "run_code": run_code(),
         "machine": json.loads((RUNS / "machine.json").read_text()),
         "images": (ROOT / "images/images.lock").read_text().splitlines(),
         "sports": [[*qp, port] for qp, port in sports.items()],
         "counters_before": before,
-        "counters_after": after,
+        "counters_after": snapshot(fabric),
         "host_cpu_idle": idle,
-        "errors": [f"rank{r}: {e}" for r, result in results.items() for e in result["errors"]],
-        "kpi": kpi,
+        "ecmp_width": ecmp_widths(fabric),
     }
-    (folder / "run.json").write_text(json.dumps(record, indent=1) + "\n")
+    write_record(folder, record)
+    judge(folder)
     return folder
 
 
-def load_run(folder: Path) -> tuple[dict[str, Any], dict[int, dict[str, Any]]]:
-    """(run.json, {rank: result}) of a finished run."""
-    record = json.loads((folder / "run.json").read_text())
-    ranks = (json.loads(p.read_text()) for p in sorted(folder.glob("rank*.json")))
-    return record, {r["rank"]: r for r in ranks}
+def write_record(folder: Path, record: dict[str, Any]) -> None:
+    """Rename into place, so a crash never leaves half a run.json."""
+    partial = folder / "run.json.tmp"
+    partial.write_text(json.dumps(record, indent=1) + "\n")
+    partial.rename(folder / "run.json")
+
+
+def judge(folder: Path) -> None:
+    """(Re)compute the verdict and the KPIs in run.json from what the run left behind."""
+    verdict = validate(folder)
+    record, results = load_run(folder)
+    record |= {"valid": verdict.valid, "reasons": verdict.reasons, "kpi_code": kpi_code()}
+    record |= {"kpi": {}, "kpi_labels": metrics.LABELS}
+    if verdict.valid:
+        job = json.loads((folder / "job.json").read_text())
+        record["kpi"] = metrics.run_kpis(folder, record, job, results, load_fabric())
+    write_record(folder, record)
+
+
+def run(scn: Scenario, seed: int) -> Path:
+    """run_once, repeated one time if a validity gate rejected the run."""
+    folder = run_once(scn, seed)
+    record, _ = load_run(folder)
+    if not record["valid"]:
+        print(f"{folder.name} is invalid, once more: {'; '.join(record['reasons'][:3])}")
+        folder = run_once(scn, seed)
+    return folder
+
+
+def find_run(scn: Scenario, seed: int, same_code: bool = False) -> Path | None:
+    """The newest valid run of exactly this scenario, seed, link rate and lab."""
+    want = json.loads(json.dumps(asdict(scn)))
+    for folder in sorted(RUNS.glob(f"{scn.id}-s{seed}-*"), reverse=True):
+        if not (folder / "run.json").exists():
+            continue
+        record = json.loads((folder / "run.json").read_text())
+        if (
+            (record["scenario"], record["rate_bps"]) == (want, current_rate())
+            and record["valid"]
+            and record.get("lab_code") == lab_code()
+            and (not same_code or record["run_code"] == run_code())
+        ):
+            if record["kpi_code"] != kpi_code():
+                judge(folder)
+            return folder
+    return None
+
+
+def ensure(scn: Scenario, same_code: bool = False) -> dict[int, dict[str, Any]]:
+    """{seed: run.json} for every seed of a scenario, running only what is missing.
+
+    Checks accept a run made by earlier agent code on the same lab, and say so. make bench asks
+    for same_code, so the report never mixes versions.
+    """
+    records = {}
+    for seed in scn.seeds:
+        folder = find_run(scn, seed, same_code) or run(scn, seed)
+        records[seed] = json.loads((folder / "run.json").read_text())
+    return records
+
+
+def reused(records: Iterable[dict[str, Any]]) -> str:
+    """A note for check output when some runs were made by earlier code, else nothing."""
+    old = sum(r["run_code"] != run_code() for r in records)
+    return f" ({old} of them by earlier agent code)" if old else ""

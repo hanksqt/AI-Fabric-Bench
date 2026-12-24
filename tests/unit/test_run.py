@@ -3,10 +3,12 @@
 import json
 import subprocess
 import sys
+from dataclasses import asdict
 
 import pytest
 
 from afb.collectives.schedule import Transfer
+from afb.dcqcn import profiles
 from afb.lab import probe
 from afb.lab.gen import load_fabric
 from afb.orchestrate import run
@@ -56,7 +58,9 @@ def test_nvlink_is_used_inside_a_server_and_the_fabric_between_servers():
 
 
 def test_the_retransmission_timeout_scales_with_the_link_rate():
-    assert run.scale_time(run.RTO_REFERENCE_NS, 100_000_000) == 100_000_000  # spec 3.9: 100 ms
+    assert (
+        profiles.scale_time(profiles.RTO_REFERENCE_NS, 100_000_000) == 100_000_000
+    )  # spec 3.9: 100 ms
 
 
 def test_every_scenario_file_loads_under_its_own_name():
@@ -92,3 +96,58 @@ def test_random_source_ports_are_seeded_and_distinct_per_gpu():
     assert all(49152 <= p <= 65535 for p in ports.values())
     for s in range(8):
         assert len({p for k, p in ports.items() if k[0] == s}) == 7 * 16
+
+
+@pytest.fixture
+def stored(tmp_path, monkeypatch):
+    """A runs/ folder and a way to put a finished run into it."""
+    monkeypatch.setattr(run, "RUNS", tmp_path)
+    monkeypatch.setattr(run, "current_rate", lambda: RATE)
+    scn = run.load_scenario("ring-rail", load_fabric())
+
+    def store(stamp, **change):
+        record = {
+            "scenario": json.loads(json.dumps(asdict(scn))),
+            "rate_bps": RATE,
+            "valid": True,
+            "lab_code": run.lab_code(),
+            "run_code": run.run_code(),
+            "kpi_code": run.kpi_code(),
+        }
+        folder = tmp_path / f"ring-rail-s1-{stamp}"
+        folder.mkdir()
+        (folder / "run.json").write_text(json.dumps(record | change))
+        return folder
+
+    return scn, store
+
+
+def test_the_newest_matching_run_is_reused(stored):
+    scn, store = stored
+    store("20261224T100000")
+    newest = store("20261224T110000")
+    assert run.find_run(scn, 1) == newest
+    assert run.find_run(scn, 2) is None
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"lab_code": "older lab"}, {"valid": False}, {"rate_bps": RATE // 2}, {"scenario": {}}],
+)
+def test_a_run_from_another_lab_rate_or_scenario_is_never_reused(stored, change):
+    scn, store = stored
+    store("20261224T100000", **change)
+    assert run.find_run(scn, 1) is None
+
+
+def test_a_run_from_earlier_agent_code_is_only_reused_when_allowed(stored):
+    scn, store = stored
+    old = store("20261224T100000", run_code="older agent")
+    assert run.find_run(scn, 1) == old
+    assert run.find_run(scn, 1, same_code=True) is None
+
+
+def test_an_agent_that_died_without_a_result_is_on_record_for_the_validity_gates(tmp_path):
+    result = run._read_result(tmp_path, 6, "Killed")
+    assert result == {"rank": 6, "errors": ["no result file: Killed"]}
+    assert json.loads((tmp_path / "rank6.json").read_text()) == result

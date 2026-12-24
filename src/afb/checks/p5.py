@@ -11,7 +11,8 @@ from afb.checks.p3 import pytest_passes
 from afb.checks.report import Check
 from afb.kpi.metrics import per_qp
 from afb.lab.frrjson import require_nodes
-from afb.orchestrate.run import load_run, load_scenario, run
+from afb.orchestrate.run import load_scenario, run
+from afb.orchestrate.validate import load_run
 
 TESTS = "tests/unit/test_dcqcn.py"
 
@@ -42,8 +43,8 @@ def one_run(name: str, seed: int) -> Run:
     require_nodes(fabric().nodes)
     folder: Path = run(load_scenario(name, fabric()), seed)
     record, results = load_run(folder)
-    if record["errors"]:
-        raise RuntimeError("; ".join(record["errors"]))
+    if not record["valid"]:
+        raise RuntimeError("; ".join(record["reasons"]))
     return record, results
 
 
