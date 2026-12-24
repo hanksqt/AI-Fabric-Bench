@@ -204,12 +204,22 @@ def reach_nvlink() -> tuple[bool, str]:
 
 
 def offloads() -> tuple[bool, str]:
-    ports = [(g.name, dev) for g in fabric().gpus for dev in ("eth1", "eth2")]
-    ok = parallel(
-        lambda p: "generic-receive-offload: off" in frrjson.output(p[0], ["ethtool", "-k", p[1]]),
-        ports,
+    """GRO is off where packets are measured, and on where it keeps a flow in order (gen.py)."""
+
+    def right(port: tuple[str, str, str]) -> bool:
+        node, dev, want = port
+        return f"generic-receive-offload: {want}" in frrjson.output(node, ["ethtool", "-k", dev])
+
+    f = fabric()
+    gpus = [(g.name, dev, "off") for g in f.gpus for dev in ("eth1", "eth2")]
+    switches = [(k.leaf, k.leaf_if, "on") for k in f.fabric_links]
+    switches += [(k.spine, k.spine_if, "on") for k in f.fabric_links]
+    switches += [(g.leaf, g.leaf_if, "on") for g in f.gpus]
+    off, on = parallel(right, gpus), parallel(right, switches)
+    return all(off + on), (
+        f"GRO off on {off.count(True)}/{len(gpus)} GPU interfaces, "
+        f"on on {on.count(True)}/{len(switches)} switch ports"
     )
-    return all(ok), f"GRO off on {ok.count(True)}/{len(ports)} GPU interfaces"
 
 
 CHECKS: list[Check] = [

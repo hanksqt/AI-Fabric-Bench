@@ -22,6 +22,14 @@ topology:
         net.ipv4.conf.default.rp_filter: 0
       exec:
         - sh -c 'test -e /proc/sys/net/ipv4/fib_multipath_hash_seed && sysctl -w net.ipv4.fib_multipath_hash_seed=2026 || true'
+        - ethtool -K eth1 gro on
+        - ethtool -K eth2 gro on
+        - ethtool -K eth3 gro on
+        - ethtool -K eth4 gro on
+        - ethtool -K eth5 gro on
+        - ethtool -K eth6 gro on
+        - ethtool -K eth7 gro on
+        - ethtool -K eth8 gro on
     gpu00:
       kind: linux
       image: afb-gpu:3.14.11-1

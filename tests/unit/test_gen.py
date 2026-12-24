@@ -51,6 +51,16 @@ def test_topology_matches_the_shape_in_the_spec_and_is_complete(files):
     assert len(set(ends)) == 40
 
 
+def test_every_switch_port_keeps_frames_in_order(files):
+    """GRO on gives a veth one ordered ring; without it two CPUs can swap two frames."""
+    topo = yaml.safe_load(files["afb.clab.yml"])["topology"]
+    ends = [end.split(":") for link in topo["links"] for end in link["endpoints"]]
+    for node, body in topo["nodes"].items():
+        ordered = {c.split()[2] for c in body["exec"] if c.endswith("gro on")}
+        want = set() if node.startswith("gpu") else {dev for name, dev in ends if name == node}
+        assert ordered == want, node
+
+
 def test_spines_do_not_pin_the_hash_seed(files):
     nodes = yaml.safe_load(files["afb.clab.yml"])["topology"]["nodes"]
     pinned = [n for n, body in nodes.items() if "hash_seed" in str(body.get("exec", ""))]

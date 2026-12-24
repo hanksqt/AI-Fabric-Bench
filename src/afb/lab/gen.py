@@ -265,6 +265,11 @@ def _topology(f: Fabric) -> str:
     ends = [(f"{k.leaf}:{k.leaf_if}", f"{k.spine}:{k.spine_if}") for k in f.fabric_links]
     ends += [(f"{g.leaf}:{g.leaf_if}", f"{g.name}:eth1") for g in f.gpus]
     ends += [(f"{n.a}:{n.a_if}", f"{n.b}:{n.b_if}") for n in f.nvlinks]
+    for node, dev in (end.split(":") for pair in ends for end in pair):
+        if node in f.switches:
+            # GRO gives a veth one ordered receive ring. Without it two CPUs can swap two frames
+            # of a flow, which Go-Back-N takes for a loss. Plain UDP frames are never merged.
+            nodes[node].setdefault("exec", []).append(f"ethtool -K {dev} gro on")
     topology = {
         "name": f.lab,
         "mgmt": {"network": f.mgmt_network, "ipv4-subnet": f.mgmt_subnet},
