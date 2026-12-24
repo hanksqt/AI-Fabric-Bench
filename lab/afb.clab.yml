@@ -148,6 +148,7 @@ topology:
       - ip route add 10.2.0.0/16 via 10.2.0.0 dev eth1
       - ethtool -K eth1 gro off
       - ethtool -K eth2 gro off
+      - python3 -c 'import os; [open(f"/sys/class/net/{d}/queues/rx-0/rps_cpus", "w").write(f"{(1 << min(os.cpu_count(), 32)) - 1:x}") for d in ("eth1", "eth2")]'
     gpu01:
       kind: linux
       image: afb-gpu:3.14.11-1
@@ -163,6 +164,7 @@ topology:
       - ip route add 10.2.0.0/16 via 10.2.1.0 dev eth1
       - ethtool -K eth1 gro off
       - ethtool -K eth2 gro off
+      - python3 -c 'import os; [open(f"/sys/class/net/{d}/queues/rx-0/rps_cpus", "w").write(f"{(1 << min(os.cpu_count(), 32)) - 1:x}") for d in ("eth1", "eth2")]'
     gpu10:
       kind: linux
       image: afb-gpu:3.14.11-1
@@ -178,6 +180,7 @@ topology:
       - ip route add 10.2.0.0/16 via 10.2.0.2 dev eth1
       - ethtool -K eth1 gro off
       - ethtool -K eth2 gro off
+      - python3 -c 'import os; [open(f"/sys/class/net/{d}/queues/rx-0/rps_cpus", "w").write(f"{(1 << min(os.cpu_count(), 32)) - 1:x}") for d in ("eth1", "eth2")]'
     gpu11:
       kind: linux
       image: afb-gpu:3.14.11-1
@@ -193,6 +196,7 @@ topology:
       - ip route add 10.2.0.0/16 via 10.2.1.2 dev eth1
       - ethtool -K eth1 gro off
       - ethtool -K eth2 gro off
+      - python3 -c 'import os; [open(f"/sys/class/net/{d}/queues/rx-0/rps_cpus", "w").write(f"{(1 << min(os.cpu_count(), 32)) - 1:x}") for d in ("eth1", "eth2")]'
     gpu20:
       kind: linux
       image: afb-gpu:3.14.11-1
@@ -208,6 +212,7 @@ topology:
       - ip route add 10.2.0.0/16 via 10.2.0.4 dev eth1
       - ethtool -K eth1 gro off
       - ethtool -K eth2 gro off
+      - python3 -c 'import os; [open(f"/sys/class/net/{d}/queues/rx-0/rps_cpus", "w").write(f"{(1 << min(os.cpu_count(), 32)) - 1:x}") for d in ("eth1", "eth2")]'
     gpu21:
       kind: linux
       image: afb-gpu:3.14.11-1
@@ -223,6 +228,7 @@ topology:
       - ip route add 10.2.0.0/16 via 10.2.1.4 dev eth1
       - ethtool -K eth1 gro off
       - ethtool -K eth2 gro off
+      - python3 -c 'import os; [open(f"/sys/class/net/{d}/queues/rx-0/rps_cpus", "w").write(f"{(1 << min(os.cpu_count(), 32)) - 1:x}") for d in ("eth1", "eth2")]'
     gpu30:
       kind: linux
       image: afb-gpu:3.14.11-1
@@ -238,6 +244,7 @@ topology:
       - ip route add 10.2.0.0/16 via 10.2.0.6 dev eth1
       - ethtool -K eth1 gro off
       - ethtool -K eth2 gro off
+      - python3 -c 'import os; [open(f"/sys/class/net/{d}/queues/rx-0/rps_cpus", "w").write(f"{(1 << min(os.cpu_count(), 32)) - 1:x}") for d in ("eth1", "eth2")]'
     gpu31:
       kind: linux
       image: afb-gpu:3.14.11-1
@@ -253,6 +260,7 @@ topology:
       - ip route add 10.2.0.0/16 via 10.2.1.6 dev eth1
       - ethtool -K eth1 gro off
       - ethtool -K eth2 gro off
+      - python3 -c 'import os; [open(f"/sys/class/net/{d}/queues/rx-0/rps_cpus", "w").write(f"{(1 << min(os.cpu_count(), 32)) - 1:x}") for d in ("eth1", "eth2")]'
   links:
   - endpoints:
     - leaf0:eth1

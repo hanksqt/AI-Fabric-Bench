@@ -97,6 +97,13 @@ class Fabric:
     def gpu(self, name: str) -> Gpu:
         return next(g for g in self.gpus if g.name == name)
 
+    def path(self, src: int, dst: int) -> str:
+        """How two ranks reach each other: "nvlink", "leaf" (one leaf) or "spine"."""
+        a, b = self.gpus[src], self.gpus[dst]
+        if a.server == b.server:
+            return "nvlink"
+        return "leaf" if a.leaf == b.leaf else "spine"
+
     def leaf_ports(self, leaf: str) -> tuple[list[FabricLink], list[Gpu]]:
         """The uplinks and the GPU downlinks of one leaf."""
         return (
@@ -232,6 +239,15 @@ def _spine_conf(f: Fabric, spine: Switch) -> str:
     )
 
 
+# Receive packet steering: a flow always lands on the same CPU, so its frames cannot swap there.
+# A GPU port cannot use the switches' ordered ring, because that needs GRO on.
+STEER_FLOWS = (
+    "python3 -c 'import os; "
+    '[open(f"/sys/class/net/{d}/queues/rx-0/rps_cpus", "w")'
+    '.write(f"{(1 << min(os.cpu_count(), 32)) - 1:x}") for d in ("eth1", "eth2")]\''
+)
+
+
 def _topology(f: Fabric) -> str:
     shared = ["../src:/afb/src:ro", "../runs:/afb-run"]
     nodes: dict[str, Any] = {}
@@ -260,6 +276,7 @@ def _topology(f: Fabric) -> str:
                 f"ip route add 10.2.0.0/16 via {g.leaf_ip} dev eth1",
                 "ethtool -K eth1 gro off",
                 "ethtool -K eth2 gro off",
+                STEER_FLOWS,
             ],
         }
     ends = [(f"{k.leaf}:{k.leaf_if}", f"{k.spine}:{k.spine_if}") for k in f.fabric_links]

@@ -61,6 +61,14 @@ def test_every_switch_port_keeps_frames_in_order(files):
         assert ordered == want, node
 
 
+def test_every_gpu_port_hands_a_flow_to_one_cpu(files):
+    nodes = yaml.safe_load(files["afb.clab.yml"])["topology"]["nodes"]
+    for node, body in nodes.items():
+        steered = [c for c in body["exec"] if "rps_cpus" in c]
+        assert len(steered) == (1 if node.startswith("gpu") else 0), node
+        assert "$" not in str(body["exec"]), "containerlab expands $ itself"
+
+
 def test_spines_do_not_pin_the_hash_seed(files):
     nodes = yaml.safe_load(files["afb.clab.yml"])["topology"]["nodes"]
     pinned = [n for n, body in nodes.items() if "hash_seed" in str(body.get("exec", ""))]

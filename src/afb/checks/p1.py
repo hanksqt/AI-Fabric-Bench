@@ -216,9 +216,14 @@ def offloads() -> tuple[bool, str]:
     switches += [(k.spine, k.spine_if, "on") for k in f.fabric_links]
     switches += [(g.leaf, g.leaf_if, "on") for g in f.gpus]
     off, on = parallel(right, gpus), parallel(right, switches)
-    return all(off + on), (
-        f"GRO off on {off.count(True)}/{len(gpus)} GPU interfaces, "
-        f"on on {on.count(True)}/{len(switches)} switch ports"
+    masks = parallel(
+        lambda p: frrjson.output(p[0], ["cat", f"/sys/class/net/{p[1]}/queues/rx-0/rps_cpus"]),
+        gpus,
+    )
+    steered = sum(mask.strip("0,\n") != "" for mask in masks)
+    return all(off + on) and steered == len(gpus), (
+        f"GRO off on {off.count(True)}/{len(gpus)} GPU interfaces with flows steered on {steered}, "
+        f"GRO on on {on.count(True)}/{len(switches)} switch ports"
     )
 
 

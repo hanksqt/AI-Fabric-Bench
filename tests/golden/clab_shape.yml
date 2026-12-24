@@ -45,6 +45,9 @@ topology:
         - ip route add 10.2.0.0/16 via 10.2.0.0 dev eth1
         - ethtool -K eth1 gro off
         - ethtool -K eth2 gro off
+        - >-
+          python3 -c 'import os; [open(f"/sys/class/net/{d}/queues/rx-0/rps_cpus", "w").write(f"{(1
+          << min(os.cpu_count(), 32)) - 1:x}") for d in ("eth1", "eth2")]'
   links:
     - endpoints: ["leaf0:eth1", "spine1:eth1"]
     - endpoints: ["leaf0:eth5", "gpu00:eth1"]
