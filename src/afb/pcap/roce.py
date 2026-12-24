@@ -108,7 +108,10 @@ def tshark_tsv(path: str | Path) -> str:
     """tshark's own decode of a capture, one line per packet, with a header line."""
     fields = [arg for name in TSHARK_FIELDS for arg in ("-e", name)]
     argv = ["tshark", "-r", str(path), "-T", "fields", "-E", "separator=/t", "-E", "header=y"]
-    return subprocess.run([*argv, *fields], capture_output=True, text=True, check=True).stdout
+    out = subprocess.run([*argv, *fields], capture_output=True, text=True)
+    if out.returncode != 0:
+        raise RuntimeError(f"tshark exited {out.returncode} on {path}: {out.stderr.strip()}")
+    return out.stdout
 
 
 def _value(name: str, text: str) -> int | str | None:

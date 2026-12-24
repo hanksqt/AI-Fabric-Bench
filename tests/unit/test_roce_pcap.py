@@ -73,3 +73,9 @@ def test_other_traffic_and_broken_roce_packets_are_skipped(tmp_path):
     path = tmp_path / "x.pcap"
     path.write_bytes(pcap([bytes(other_port), good]))
     assert [p.headers.bth.opcode for p in read_roce(path)] == [0x06]
+
+
+@pytest.mark.skipif(not shutil.which("tshark"), reason="tshark not installed")
+def test_a_tshark_failure_says_why(tmp_path):
+    with pytest.raises(RuntimeError, match=r"tshark exited \d+ on .*nope.pcap: .*nope.pcap"):
+        tshark_tsv(tmp_path / "nope.pcap")
