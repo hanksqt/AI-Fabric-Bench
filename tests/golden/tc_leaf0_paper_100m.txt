@@ -1,0 +1,56 @@
+qdisc add dev eth1 root handle 1: htb default 20 r2q 100
+class add dev eth1 parent 1: classid 1:1 htb rate 100mbit ceil 100mbit burst 1600 cburst 1600 quantum 1600
+class add dev eth1 parent 1:1 classid 1:10 htb rate 5mbit ceil 100mbit burst 1600 cburst 1600 quantum 1600 prio 0
+class add dev eth1 parent 1:1 classid 1:20 htb rate 95mbit ceil 100mbit burst 1600 cburst 1600 quantum 1600 prio 1
+qdisc add dev eth1 parent 1:10 handle 10: pfifo limit 1000
+qdisc add dev eth1 parent 1:20 handle 20: red limit 1000000 min 5000 max 200000 avpkt 1082 burst 5 probability 0.01 bandwidth 100mbit ecn
+filter add dev eth1 parent 1: protocol ip prio 1 u32 match ip tos 0xc0 0xfc flowid 1:10
+qdisc add dev eth2 root handle 1: htb default 20 r2q 100
+class add dev eth2 parent 1: classid 1:1 htb rate 100mbit ceil 100mbit burst 1600 cburst 1600 quantum 1600
+class add dev eth2 parent 1:1 classid 1:10 htb rate 5mbit ceil 100mbit burst 1600 cburst 1600 quantum 1600 prio 0
+class add dev eth2 parent 1:1 classid 1:20 htb rate 95mbit ceil 100mbit burst 1600 cburst 1600 quantum 1600 prio 1
+qdisc add dev eth2 parent 1:10 handle 10: pfifo limit 1000
+qdisc add dev eth2 parent 1:20 handle 20: red limit 1000000 min 5000 max 200000 avpkt 1082 burst 5 probability 0.01 bandwidth 100mbit ecn
+filter add dev eth2 parent 1: protocol ip prio 1 u32 match ip tos 0xc0 0xfc flowid 1:10
+qdisc add dev eth3 root handle 1: htb default 20 r2q 100
+class add dev eth3 parent 1: classid 1:1 htb rate 100mbit ceil 100mbit burst 1600 cburst 1600 quantum 1600
+class add dev eth3 parent 1:1 classid 1:10 htb rate 5mbit ceil 100mbit burst 1600 cburst 1600 quantum 1600 prio 0
+class add dev eth3 parent 1:1 classid 1:20 htb rate 95mbit ceil 100mbit burst 1600 cburst 1600 quantum 1600 prio 1
+qdisc add dev eth3 parent 1:10 handle 10: pfifo limit 1000
+qdisc add dev eth3 parent 1:20 handle 20: red limit 1000000 min 5000 max 200000 avpkt 1082 burst 5 probability 0.01 bandwidth 100mbit ecn
+filter add dev eth3 parent 1: protocol ip prio 1 u32 match ip tos 0xc0 0xfc flowid 1:10
+qdisc add dev eth4 root handle 1: htb default 20 r2q 100
+class add dev eth4 parent 1: classid 1:1 htb rate 100mbit ceil 100mbit burst 1600 cburst 1600 quantum 1600
+class add dev eth4 parent 1:1 classid 1:10 htb rate 5mbit ceil 100mbit burst 1600 cburst 1600 quantum 1600 prio 0
+class add dev eth4 parent 1:1 classid 1:20 htb rate 95mbit ceil 100mbit burst 1600 cburst 1600 quantum 1600 prio 1
+qdisc add dev eth4 parent 1:10 handle 10: pfifo limit 1000
+qdisc add dev eth4 parent 1:20 handle 20: red limit 1000000 min 5000 max 200000 avpkt 1082 burst 5 probability 0.01 bandwidth 100mbit ecn
+filter add dev eth4 parent 1: protocol ip prio 1 u32 match ip tos 0xc0 0xfc flowid 1:10
+qdisc add dev eth5 root handle 1: htb default 20 r2q 100
+class add dev eth5 parent 1: classid 1:1 htb rate 100mbit ceil 100mbit burst 1600 cburst 1600 quantum 1600
+class add dev eth5 parent 1:1 classid 1:10 htb rate 5mbit ceil 100mbit burst 1600 cburst 1600 quantum 1600 prio 0
+class add dev eth5 parent 1:1 classid 1:20 htb rate 95mbit ceil 100mbit burst 1600 cburst 1600 quantum 1600 prio 1
+qdisc add dev eth5 parent 1:10 handle 10: pfifo limit 1000
+qdisc add dev eth5 parent 1:20 handle 20: red limit 1000000 min 5000 max 200000 avpkt 1082 burst 5 probability 0.01 bandwidth 100mbit ecn
+filter add dev eth5 parent 1: protocol ip prio 1 u32 match ip tos 0xc0 0xfc flowid 1:10
+qdisc add dev eth6 root handle 1: htb default 20 r2q 100
+class add dev eth6 parent 1: classid 1:1 htb rate 100mbit ceil 100mbit burst 1600 cburst 1600 quantum 1600
+class add dev eth6 parent 1:1 classid 1:10 htb rate 5mbit ceil 100mbit burst 1600 cburst 1600 quantum 1600 prio 0
+class add dev eth6 parent 1:1 classid 1:20 htb rate 95mbit ceil 100mbit burst 1600 cburst 1600 quantum 1600 prio 1
+qdisc add dev eth6 parent 1:10 handle 10: pfifo limit 1000
+qdisc add dev eth6 parent 1:20 handle 20: red limit 1000000 min 5000 max 200000 avpkt 1082 burst 5 probability 0.01 bandwidth 100mbit ecn
+filter add dev eth6 parent 1: protocol ip prio 1 u32 match ip tos 0xc0 0xfc flowid 1:10
+qdisc add dev eth7 root handle 1: htb default 20 r2q 100
+class add dev eth7 parent 1: classid 1:1 htb rate 100mbit ceil 100mbit burst 1600 cburst 1600 quantum 1600
+class add dev eth7 parent 1:1 classid 1:10 htb rate 5mbit ceil 100mbit burst 1600 cburst 1600 quantum 1600 prio 0
+class add dev eth7 parent 1:1 classid 1:20 htb rate 95mbit ceil 100mbit burst 1600 cburst 1600 quantum 1600 prio 1
+qdisc add dev eth7 parent 1:10 handle 10: pfifo limit 1000
+qdisc add dev eth7 parent 1:20 handle 20: red limit 1000000 min 5000 max 200000 avpkt 1082 burst 5 probability 0.01 bandwidth 100mbit ecn
+filter add dev eth7 parent 1: protocol ip prio 1 u32 match ip tos 0xc0 0xfc flowid 1:10
+qdisc add dev eth8 root handle 1: htb default 20 r2q 100
+class add dev eth8 parent 1: classid 1:1 htb rate 100mbit ceil 100mbit burst 1600 cburst 1600 quantum 1600
+class add dev eth8 parent 1:1 classid 1:10 htb rate 5mbit ceil 100mbit burst 1600 cburst 1600 quantum 1600 prio 0
+class add dev eth8 parent 1:1 classid 1:20 htb rate 95mbit ceil 100mbit burst 1600 cburst 1600 quantum 1600 prio 1
+qdisc add dev eth8 parent 1:10 handle 10: pfifo limit 1000
+qdisc add dev eth8 parent 1:20 handle 20: red limit 1000000 min 5000 max 200000 avpkt 1082 burst 5 probability 0.01 bandwidth 100mbit ecn
+filter add dev eth8 parent 1: protocol ip prio 1 u32 match ip tos 0xc0 0xfc flowid 1:10
