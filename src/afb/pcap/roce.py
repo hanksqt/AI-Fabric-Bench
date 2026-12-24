@@ -107,11 +107,13 @@ def read_roce(path: str | Path) -> Iterator[RocePacket]:
 def tshark_tsv(path: str | Path) -> str:
     """tshark's own decode of a capture, one line per packet, with a header line."""
     fields = [arg for name in TSHARK_FIELDS for arg in ("-e", name)]
-    argv = ["tshark", "-r", str(path), "-T", "fields", "-E", "separator=/t", "-E", "header=y"]
-    out = subprocess.run([*argv, *fields], capture_output=True, text=True)
+    # On standard input, because Ubuntu 26.04 confines tshark to certain folders.
+    argv = ["tshark", "-r", "-", "-T", "fields", "-E", "separator=/t", "-E", "header=y"]
+    out = subprocess.run([*argv, *fields], input=Path(path).read_bytes(), capture_output=True)
     if out.returncode != 0:
-        raise RuntimeError(f"tshark exited {out.returncode} on {path}: {out.stderr.strip()}")
-    return out.stdout
+        reason = out.stderr.decode(errors="replace").strip()
+        raise RuntimeError(f"tshark exited {out.returncode} on {path}: {reason}")
+    return out.stdout.decode()
 
 
 def _value(name: str, text: str) -> int | str | None:

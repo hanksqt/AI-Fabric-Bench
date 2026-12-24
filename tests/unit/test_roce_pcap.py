@@ -77,5 +77,7 @@ def test_other_traffic_and_broken_roce_packets_are_skipped(tmp_path):
 
 @pytest.mark.skipif(not shutil.which("tshark"), reason="tshark not installed")
 def test_a_tshark_failure_says_why(tmp_path):
-    with pytest.raises(RuntimeError, match=r"tshark exited \d+ on .*nope.pcap: .*nope.pcap"):
-        tshark_tsv(tmp_path / "nope.pcap")
+    broken = tmp_path / "broken.pcap"
+    broken.write_bytes(b"this is not a capture file")
+    with pytest.raises(RuntimeError, match=r"tshark exited \d+ on .*broken.pcap: \S+"):
+        tshark_tsv(broken)
