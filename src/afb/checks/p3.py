@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from functools import cache
 from typing import Any
@@ -21,11 +22,12 @@ COUNT = 9 * REPEAT
 
 
 def pytest_passes(selector: str, wanted: int) -> bool:
-    """Run the unit tests that hold the golden values, and insist on how many ran."""
+    """Run the unit tests that hold the golden values. At least this many have to pass."""
     out = subprocess.run(
         ["uv", "run", "pytest", "-q", *selector.split()], capture_output=True, text=True, cwd=ROOT
     )
-    return out.returncode == 0 and f"{wanted} passed" in out.stdout
+    passed = re.search(r"\b(\d+) passed", out.stdout)
+    return out.returncode == 0 and passed is not None and int(passed[1]) >= wanted
 
 
 def golden_icrc() -> tuple[bool, str]:

@@ -1,8 +1,11 @@
 """The check output format and exit codes that every phase relies on (spec Section 5)."""
 
+import subprocess
+
 import pytest
 
 from afb import LabNotReady
+from afb.checks import p3
 from afb.checks.report import run_checks
 
 
@@ -57,3 +60,20 @@ def test_no_checks_is_not_a_pass(capsys):
 def test_a_check_always_prints_exactly_one_line(detail, capsys):
     _, out = run([("a", lambda: (True, detail))], capsys)
     assert len(out) == 2
+
+
+@pytest.mark.parametrize(
+    ("code", "said", "ok"),
+    [
+        (0, "34 passed in 0.10s", True),
+        (0, "39 passed in 0.10s", True),  # a later phase added some
+        (0, "33 passed, 1 skipped in 0.10s", False),
+        (0, "4 passed, 34 deselected in 0.10s", False),
+        (1, "1 failed, 34 passed in 0.10s", False),
+        (5, "no tests ran in 0.01s", False),
+    ],
+)
+def test_a_check_insists_on_how_many_unit_tests_passed(monkeypatch, code, said, ok):
+    done = subprocess.CompletedProcess([], code, stdout=said, stderr="")
+    monkeypatch.setattr(p3.subprocess, "run", lambda *a, **k: done)
+    assert p3.pytest_passes("tests/unit/test_x.py", 34) is ok
