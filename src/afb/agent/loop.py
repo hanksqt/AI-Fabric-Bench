@@ -16,10 +16,10 @@ from afb.dcqcn.np import DcqcnNp
 from afb.dcqcn.profiles import Profile
 from afb.dcqcn.rp import DcqcnRp
 from afb.transport import OutPacket
-from afb.transport.requester import RateControl, Requester
+from afb.transport.requester import MAX_LAG_FRAMES, RateControl, Requester
 from afb.transport.responder import Responder
 from afb.wire import bth
-from afb.wire.bth import ICRC, PAYLOAD, ROCE_PORT, Bth, Headers, Reth, WireError
+from afb.wire.bth import ICRC, OUTER, PAYLOAD, ROCE_PORT, Bth, Headers, Reth, WireError
 from afb.wire.icrc import seal, verify
 
 CONTROL_SPORT = 49151  # one below the data QPs' range
@@ -30,9 +30,10 @@ MAX_SLEEP_NS = 20_000_000
 # While traffic flows the loop wakes on a timer, not per packet, as a NIC moderates interrupts.
 # One wake-up costs about as much CPU as handling a packet, and eight agents share one laptop.
 COALESCE_NS = 200_000
-TX_BATCH = 32  # frames per turn over all QPs, so many QPs cannot starve the receive side
+TX_BATCH = 32  # frames per turn and port, so sending cannot starve the receive side
 RX_BIN_NS = 100_000_000
 RATE_SAMPLE_NS = 10_000_000
+FRAME = OUTER + 12 + PAYLOAD + ICRC  # a full data packet on the wire
 ZEROS = bytes(PAYLOAD)
 _TS = struct.Struct(">Q")
 
@@ -71,6 +72,35 @@ class _SendQp:
         rate = int(self.rate.rate_bps(now))
         if not self.rate_samples or self.rate_samples[-1][1] != rate:
             self.rate_samples.append((slot, rate))
+
+
+class Port:
+    """One NIC. Its QPs take turns, and together with ACKs they never exceed its line rate."""
+
+    def __init__(self, line_bps: int) -> None:
+        self.line_bps = line_bps
+        self.next_tx_ns = 0
+        self.turns: deque[_SendQp] = deque()
+
+    def charge(self, nbytes: int, now_ns: int) -> None:
+        # The same catch-up limit as for one QP (spec 3.9 item 3).
+        oldest = now_ns - MAX_LAG_FRAMES * self._time_ns(FRAME)
+        self.next_tx_ns = max(self.next_tx_ns, oldest) + self._time_ns(nbytes)
+
+    def _time_ns(self, nbytes: int) -> int:
+        return int(nbytes * 8e9 / self.line_bps)
+
+    def next(self, now_ns: int) -> tuple[_SendQp, OutPacket] | None:
+        """The packet to send now and its QP, or None if the port or all its QPs must wait."""
+        if now_ns < self.next_tx_ns:
+            return None
+        for _ in range(len(self.turns)):
+            qp = self.turns[0]
+            self.turns.rotate(-1)
+            if qp.blocked is None and (packet := qp.req.next_packet(now_ns)) is not None:
+                self.charge(packet.frame_bytes, now_ns)
+                return qp, packet
+        return None
 
 
 class _RecvQp:
@@ -124,6 +154,9 @@ class Agent:
         self.send = {
             q["qpn"]: _SendQp(q, job["rto_ns"], dcqcn) for q in out if q["q"] != CONTROL_QP
         }
+        self.ports = {qp.src_ip: Port(qp.req.line_bps) for qp in self.send.values()}
+        for qp in self.send.values():
+            self.ports[qp.src_ip].turns.append(qp)
         self.recv = {
             q["peer_qpn"]: _RecvQp(q, self.controls[q["dst_ip"]], dcqcn)
             for q in back
@@ -271,34 +304,39 @@ class Agent:
         self._put_control(qp.control, qp.local_ip, qp.peer_ip, packet.headers.pack())
 
     def _put_control(self, sock: socket.socket, src_ip: str, dst_ip: str, body: bytes) -> None:
+        data = seal(src_ip, dst_ip, CONTROL_SPORT, body)
+        if port := self.ports.get(src_ip):
+            port.charge(OUTER + len(data), time.monotonic_ns())
         try:
-            sock.sendto(seal(src_ip, dst_ip, CONTROL_SPORT, body), (dst_ip, ROCE_PORT))
+            sock.sendto(data, (dst_ip, ROCE_PORT))
         except BlockingIOError:
             # Control packets are tiny and have their own class; a full buffer means a broken run.
             self.errors.append("control socket buffer full")
 
     # Sending
 
-    def _transmit(self, qp: _SendQp, limit: int) -> None:
-        """Send up to limit packets, fewer if pacing or the socket buffer says stop."""
-        for _ in range(limit):
-            packet = qp.req.next_packet(now := time.monotonic_ns())
-            if packet is None:
+    def _transmit(self, port: Port) -> None:
+        """Send what is due on one port, a packet from each QP in turn."""
+        for qp in port.turns:
+            if qp.blocked is not None:
+                self._put(qp, qp.blocked)
+        for _ in range(TX_BATCH):
+            turn = port.next(now := time.monotonic_ns())
+            if turn is None:
                 return
+            qp, packet = turn
             stamp = _TS.pack(now)[: packet.payload_len]
             rest = ZEROS[: packet.payload_len - len(stamp)]
             body = packet.headers.pack() + stamp + rest
-            if not self._put(qp, seal(qp.src_ip, qp.dst[0], qp.sport, body)):
-                return
+            self._put(qp, seal(qp.src_ip, qp.dst[0], qp.sport, body))
 
-    def _put(self, qp: _SendQp, data: bytes) -> bool:
+    def _put(self, qp: _SendQp, data: bytes) -> None:
         try:
             qp.sock.sendto(data, qp.dst)
         except BlockingIOError:
             qp.blocked = data
-            return False
-        qp.blocked = None
-        return True
+        else:
+            qp.blocked = None
 
     # The loop
 
@@ -351,15 +389,14 @@ class Agent:
                     last_timers = now
                     for qp in self.send.values():
                         qp.req.poll_timers(now)
-                active = [q for q in self.send.values() if not q.req.idle()]
-                share = max(2, TX_BATCH // max(1, len(active)))
-                for qp in active:
-                    if qp.blocked is None or self._put(qp, qp.blocked):
-                        self._transmit(qp, share)
-                    if qp.blocked is not None:
-                        busy = True
-                    elif (at := qp.req.next_tx_due_ns()) is not None:
-                        due = at if due is None else min(due, at)
+                for port in self.ports.values():
+                    self._transmit(port)
+                    for qp in port.turns:
+                        if qp.blocked is not None:
+                            busy = True
+                        elif (at := qp.req.next_tx_due_ns()) is not None:
+                            at = max(at, port.next_tx_ns)
+                            due = at if due is None else min(due, at)
 
             wake = now + MAX_SLEEP_NS
             if due is not None:
