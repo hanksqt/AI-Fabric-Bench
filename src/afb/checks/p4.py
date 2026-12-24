@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import cache
 from typing import Any
@@ -11,6 +10,7 @@ from afb.checks.p1 import fabric
 from afb.checks.p3 import pytest_passes
 from afb.checks.report import Check
 from afb.collectives.schedule import Transfer
+from afb.kpi.metrics import per_qp
 from afb.lab import counters, tc
 from afb.lab.calibrate import current_rate, nic_drops, socket_errors
 from afb.lab.frrjson import NodeCommandError, docker_exec, require_nodes
@@ -18,7 +18,7 @@ from afb.orchestrate.run import execute, make_job, qp_table
 
 MIB = 1 << 20
 SPORT = 50_000
-TRANSPORT_TESTS = 24
+TRANSPORT_TESTS = 26
 SMALL_QUEUE = 20_000
 MESSAGES = 8
 
@@ -158,16 +158,6 @@ def nvlink() -> tuple[bool, str]:
     x = lab().transfers["gpu00", "gpu01"]
     ok = x.ratio <= 1.03 and x.retransmits == "0" and not x.spines
     return ok, f"32 MiB gpu00 to gpu01, time ratio {x.ratio:.4f} against 2 x R (limit 1.03)"
-
-
-def per_qp(results: Results) -> Iterable[tuple[dict[str, Any], dict[str, Any]]]:
-    """(requester, responder) counters of every QP."""
-    responders = {
-        (q["src"], q["dst"], q["q"]): q for r in results.values() for q in r.get("responders", [])
-    }
-    for result in results.values():
-        for q in result.get("requesters", []):
-            yield q, responders[q["src"], q["dst"], q["q"]]
 
 
 def recovery() -> tuple[bool, str]:

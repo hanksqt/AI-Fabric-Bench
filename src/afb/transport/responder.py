@@ -34,6 +34,7 @@ class Responder:
         self.notifier = notifier
         self.expected_psn = 0
         self.delay_bins: dict[int, int] = {}
+        self.cnp_times: list[int] = []  # arrival of the marked packet behind each CNP
         self._nak_sent_for = -1
         self._expected: deque[tuple[int, int, int]] = deque()  # (msg_id, bytes, imm) in order
         self._received = 0  # payload bytes of the message in progress
@@ -60,6 +61,7 @@ class Responder:
             c["ce_seen"] += 1
             if self.notifier is not None and self.notifier.on_ce(now_ns):
                 c["cnps_sent"] += 1
+                self.cnp_times.append(now_ns)
                 out.append(self._control(Headers(Bth(bth.CNP, self.peer_qpn, 0, becn=True))))
 
         psn = headers.bth.psn

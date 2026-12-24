@@ -50,6 +50,7 @@ class Requester:
         self._sending = 0  # index of the message that holds next_psn
         self._unacked = 0  # index of the first message not fully acknowledged
         self._acked_ids: list[int] = []
+        self.cnp_log: list[tuple[int, float, float]] = []  # (time, rate before, rate after)
         self._counters = dict.fromkeys(
             ("tx_packets", "tx_bytes", "retx_packets", "naks_rx", "cnps_rx", "rto_events"), 0
         )
@@ -134,7 +135,9 @@ class Requester:
 
     def on_cnp(self, now_ns: int) -> None:
         self._counters["cnps_rx"] += 1
+        before = self.rate_ctl.rate_bps(now_ns)
         self.rate_ctl.on_cnp(now_ns)
+        self.cnp_log.append((now_ns, before, self.rate_ctl.rate_bps(now_ns)))
 
     def poll_timers(self, now_ns: int) -> None:
         if self.acked_psn < self.next_psn and now_ns - self.last_progress_ns >= self.rto_ns:

@@ -1,0 +1,10 @@
+# Two long flows to gpu00, two more join after 3 s. How long until all four are fair?
+collective: converge
+senders: [gpu10, gpu11]
+joiners: [gpu20, gpu21]
+join_ms: 3000
+duration_ms: 8000
+target: gpu00
+cc_profile: tuned
+sport_mode: random
+seeds: [1, 2, 3]

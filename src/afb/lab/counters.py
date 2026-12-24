@@ -20,6 +20,17 @@ def qdisc_stats(node: str) -> list[dict[str, Any]]:
     return stats
 
 
+def port_queues(node: str) -> dict[str, dict[str, dict[str, int]]]:
+    """{port: {"control" or "data": counters}} of the two classes tc.py puts on every port."""
+    ports: dict[str, dict[str, dict[str, int]]] = {}
+    for q in qdisc_stats(node):
+        name = {"1:10": "control", "1:20": "data"}.get(q.get("parent", ""))
+        if name:
+            keys = ("bytes", "packets", "drops", "backlog", "marked")
+            ports.setdefault(q["dev"], {})[name] = {k: q[k] for k in keys if k in q}
+    return ports
+
+
 def link_stats(node: str) -> dict[str, dict[str, Any]]:
     links = json.loads(output(node, ["ip", "-s", "-j", "link", "show"]))
     return {link["ifname"]: link["stats64"] for link in links}

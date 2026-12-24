@@ -1,0 +1,10 @@
+# Do the switch's ECN marks, the receiver's CE count and the CNPs agree?
+collective: incast
+senders: [gpu10, gpu11]
+target: gpu00
+bytes: 4194304
+warmup: 0
+iterations: 10
+cc_profile: paper
+sport_mode: random
+seeds: [1]

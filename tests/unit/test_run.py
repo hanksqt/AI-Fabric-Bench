@@ -7,6 +7,7 @@ import sys
 import pytest
 
 from afb.collectives.schedule import Transfer
+from afb.lab import probe
 from afb.lab.gen import load_fabric
 from afb.orchestrate import run
 
@@ -56,3 +57,38 @@ def test_nvlink_is_used_inside_a_server_and_the_fabric_between_servers():
 
 def test_the_retransmission_timeout_scales_with_the_link_rate():
     assert run.scale_time(run.RTO_REFERENCE_NS, 100_000_000) == 100_000_000  # spec 3.9: 100 ms
+
+
+def test_every_scenario_file_loads_under_its_own_name():
+    files = sorted((run.ROOT / "scenarios").glob("*.yaml"))
+    assert {"dcqcn-check-2to1", "converge-paper", "converge-tuned"} <= {f.stem for f in files}
+    for f in files:
+        if f.stem != "suite":
+            assert run.load_scenario(f.stem, load_fabric()).id == f.stem
+
+
+def test_the_dcqcn_check_scenario_is_the_one_in_the_spec():
+    scn = run.load_scenario("dcqcn-check-2to1", load_fabric())
+    assert (scn.senders, scn.target, scn.bytes) == ((2, 3), 0, 4 << 20)
+    assert (scn.warmup, scn.iterations, scn.seeds, scn.cc_profile) == (0, 10, (1,), "paper")
+
+
+def test_a_misspelled_scenario_field_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(run, "ROOT", tmp_path)
+    (tmp_path / "scenarios").mkdir()
+    (tmp_path / "scenarios/x.yaml").write_text("collective: incast\nsize: 4\n")
+    with pytest.raises(ValueError, match=r"x.yaml: unknown field size"):
+        run.load_scenario("x", load_fabric())
+
+
+def test_random_source_ports_are_seeded_and_distinct_per_gpu():
+    keys = [(s, d, q) for s in range(8) for d in range(8) if d != s for q in range(16)]
+    ports = probe.choose_sports("random", keys, {}, seed=7)
+    assert (
+        ports
+        == probe.choose_sports("random", keys, {}, seed=7)
+        != probe.choose_sports("random", keys, {}, seed=8)
+    )
+    assert all(49152 <= p <= 65535 for p in ports.values())
+    for s in range(8):
+        assert len({p for k, p in ports.items() if k[0] == s}) == 7 * 16

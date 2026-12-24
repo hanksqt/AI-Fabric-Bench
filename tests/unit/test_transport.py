@@ -7,6 +7,8 @@ So packet k >= 1 leaves at 1014 + (k - 1) x 1000 ns when nothing goes wrong.
 import pytest
 from channel import RTO, Channel, FixedRate
 
+from afb.dcqcn.profiles import PROFILES, scaled
+from afb.dcqcn.rp import DcqcnRp
 from afb.transport.requester import Requester
 from afb.transport.responder import Responder
 from afb.wire.bth import Bth, Headers
@@ -252,6 +254,28 @@ def test_one_way_delay_goes_into_10_microsecond_bins():
     assert resp.delay_bins == {0: 1, 2: 1, 199_999: 1}  # the last bin holds everything above 2 s
 
 
+def test_the_requester_logs_the_rate_before_and_after_every_cnp():
+    line = 100_000_000
+    req = Requester(1, 2, line, DcqcnRp(scaled(PROFILES["paper"], line), line), RTO)
+    req.on_cnp(1_000_000)
+    req.on_cnp(50_000_000)
+    assert req.cnp_log == [
+        (1_000_000, 100_000_000.0, 50_000_000.0),
+        (50_000_000, 87_500_000.0, 44_091_129.302978516),
+    ]
+
+
+def test_pacing_follows_the_reduced_rate():
+    line = 100_000_000
+    req = Requester(1, 2, line, DcqcnRp(scaled(PROFILES["paper"], line), line), RTO)
+    req.post(1, 100 * KIB, 0)
+    drain(req, 0)
+    assert req.next_tx_due_ns() == 87_840  # 1098 bytes at 100 Mbit/s
+    req.on_cnp(80_000)
+    drain(req, 87_840)
+    assert req.next_tx_due_ns() == 87_840 + 173_120  # 1082 bytes at 50 Mbit/s
+
+
 class EveryCe:
     def on_ce(self, now_ns):
         return True
@@ -266,3 +290,4 @@ def test_a_marked_packet_brings_a_cnp_even_when_it_is_out_of_order():
     ]
     counters = resp.counters()
     assert (counters["ce_seen"], counters["cnps_sent"], counters["ooo_drops"]) == (1, 1, 1)
+    assert resp.cnp_times == [100]
