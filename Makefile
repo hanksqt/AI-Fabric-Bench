@@ -6,7 +6,7 @@ GPU_IMAGE := afb-gpu:3.14.11-1
 BASE_IMAGES := quay.io/frrouting/frr:10.4.4 python:3.14.11-slim-trixie
 
 .DEFAULT_GOAL := help
-.PHONY: help setup lint test images gen check-gen deploy destroy check-all
+.PHONY: help setup lint test images gen check-gen deploy destroy calibrate check-all
 
 help: ## show this list
 	@grep -hE '^[a-zA-Z0-9%-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | expand -t 18
@@ -39,6 +39,9 @@ deploy: ## start the lab
 
 destroy: ## stop the lab and remove its files
 	$(CLAB) destroy -t lab/afb.clab.yml --cleanup
+
+calibrate: ## find the link rate this machine can hold, into runs/calibration.json
+	$(UV) run afb calibrate
 
 check-p%: ## acceptance check of one phase, for example make check-p0
 	@$(UV) run python -m afb.checks p$*

@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 
 from afb.checks.__main__ import main as checks_main
-from afb.lab import gen
+from afb.lab import calibrate, gen
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -15,10 +15,13 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("phase", help="p0, p1, ... or all")
     generate = sub.add_parser("gen", help="write the lab files from lab/fabric.yaml")
     generate.add_argument("--check", action="store_true", help="only report files that differ")
+    sub.add_parser("calibrate", help="find the rate at which the links are the bottleneck")
     args = parser.parse_args(argv)
 
     if args.command == "check":
         return checks_main([args.phase])
+    if args.command == "calibrate":
+        return 0 if calibrate.calibrate()["passed"] else 1
     if not args.check:
         gen.write(gen.render(gen.load_fabric()))
     stale = gen.stale_files()
