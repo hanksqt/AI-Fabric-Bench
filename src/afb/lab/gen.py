@@ -304,7 +304,5 @@ def stale_files() -> list[str]:
     return sorted(
         name
         for name in fresh.keys() | present
-        if name not in fresh
-        or not (LAB / name).exists()
-        or (LAB / name).read_text() != fresh[name]
+        if name not in fresh or not (LAB / name).exists() or (LAB / name).read_text() != fresh[name]
     )
