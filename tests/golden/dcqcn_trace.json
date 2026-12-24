@@ -1,0 +1,14 @@
+{
+  "source": "PROJECT_SPEC.md Phase 5 step 3, worked by hand from the Section 3.10 rules",
+  "profile": "paper",
+  "rate_bps": 100000000,
+  "rows": [
+    {"event": "cnp", "t_ns": 1000000, "rc": 50000000.0, "rt": 100000000.0, "alpha": 1.0, "t_count": 0},
+    {"event": "query", "t_ns": 23000001, "rc": 75000000.0, "rt": 100000000.0, "alpha": 0.99609375, "t_count": 1},
+    {"event": "query", "t_ns": 45000001, "rc": 87500000.0, "rt": 100000000.0, "alpha": 0.9922027587890625, "t_count": 2},
+    {"event": "cnp", "t_ns": 50000000, "rc": 44091129.302978516, "rt": 87500000.0, "alpha": 0.9922332167625427, "t_count": 0},
+    {"event": "query", "t_ns": 72000001, "rc": 65795564.65148926, "rt": 87500000.0, "alpha": 0.988357305759564, "t_count": 1},
+    {"event": "query", "t_ns": 182000001, "rc": 86946736.39535904, "rt": 87700000.0, "alpha": 0.9692036755307565, "t_count": 6},
+    {"event": "query", "t_ns": 204000001, "rc": 87373368.19767952, "rt": 87800000.0, "alpha": 0.9654177236732144, "t_count": 7}
+  ]
+}
