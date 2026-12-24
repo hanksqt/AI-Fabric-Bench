@@ -31,6 +31,7 @@ def imports(path):
 def closure(package):
     """Every afb file the modules of a package pull in, and every other module they import."""
     todo, files, outside = sorted((SRC / "afb" / package).glob("*.py")), set(), set()
+    todo.append(SRC / "afb/__init__.py")  # runs before any module of the package
     while todo:
         path = todo.pop()
         if path in files:
@@ -47,16 +48,12 @@ def closure(package):
 
 @pytest.mark.parametrize("package", ["agent", "sampler"])
 def test_only_the_standard_library_is_imported(package):
-    if not (SRC / "afb" / package).exists():
-        pytest.skip(f"afb.{package} is built in a later phase")
     files, outside = closure(package)
     assert files
     assert outside <= sys.stdlib_module_names, sorted(outside - sys.stdlib_module_names)
 
 
 def test_the_sampler_parses_as_python_3_10():
-    if not (SRC / "afb/sampler").exists():
-        pytest.skip("afb.sampler is built in a later phase")
     for path in closure("sampler")[0]:
         ast.parse(path.read_text(), feature_version=SAMPLER_PYTHON)
 

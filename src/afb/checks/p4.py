@@ -29,9 +29,9 @@ def unit_transport() -> tuple[bool, str]:
 
 
 def unit_stdlib_only() -> tuple[bool, str]:
-    ok = pytest_passes("tests/unit/test_stdlib_only.py -k agent", 1)
+    ok = pytest_passes("tests/unit/test_stdlib_only.py", 4)
     only = "only the standard library" if ok else "something outside the standard library"
-    return ok, f"agent imports {only} (sampler joins in Phase 6)"
+    return ok, f"agent and sampler import {only}"
 
 
 type Results = dict[int, dict[str, Any]]

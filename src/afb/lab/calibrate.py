@@ -29,11 +29,15 @@ def current_rate() -> int:
     raise RuntimeError("no calibrated rate: run make calibrate, or set AFB_RATE_BPS in CI")
 
 
-def start_module(node: str, module: str, *argv: str) -> subprocess.Popen[str]:
+def start_module(node: str, module: str, *argv: str, stdin: bool = False) -> subprocess.Popen[str]:
     """Start python3 -m <module> in a node, from the read-only source mount."""
-    cmd = ["docker", "exec", "-e", "PYTHONPATH=/afb/src", container_name(node), "python3", "-m"]
+    cmd = ["docker", "exec", "-e", "PYTHONPATH=/afb/src", *(["-i"] if stdin else [])]
     return subprocess.Popen(
-        [*cmd, module, *argv], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+        [*cmd, container_name(node), "python3", "-m", module, *argv],
+        stdin=subprocess.PIPE if stdin else None,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
     )
 
 
