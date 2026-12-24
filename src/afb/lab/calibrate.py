@@ -37,6 +37,11 @@ def start_module(node: str, module: str, *argv: str) -> subprocess.Popen[str]:
     )
 
 
+def owner() -> str:
+    """uid:gid for output files: containers write as root, the results belong to the user."""
+    return f"{os.getuid()}:{os.getgid()}"
+
+
 def finish(node: str, proc: subprocess.Popen[str], timeout: float) -> str:
     out, err = proc.communicate(timeout=timeout)
     if proc.returncode != 0:
@@ -93,9 +98,8 @@ class Traffic:
 
     def _start(self, node: str, tag: str, mode: str, *argv: str) -> subprocess.Popen[str]:
         out = f"/afb-run/{self.dir.name}/{tag}.json"
-        owner = f"{os.getuid()}:{os.getgid()}"
         return start_module(
-            node, "afb.agent.calib", f"--out={out}", f"--owner={owner}", mode, *argv
+            node, "afb.agent.calib", f"--out={out}", f"--owner={owner()}", mode, *argv
         )
 
     def _read(self, tag: str) -> dict[str, Any]:
