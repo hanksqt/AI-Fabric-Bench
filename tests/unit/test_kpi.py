@@ -107,8 +107,8 @@ def test_all_to_all_roofline_is_six_chunks_through_the_nic():
     assert roofline_s(scn, RATE) == pytest.approx(0.265922 / (1 - 0.0017875), rel=1e-4)
 
 
-def test_two_to_one_oversubscription_moves_the_all_to_all_bound_to_the_uplinks():
-    # The roofline stays that of the NIC, so a balanced 2:1 run shows as ratio 1.333 (spec 2.3).
+def test_the_all_to_all_roofline_is_the_nic_whatever_the_uplinks_are():
+    # So whatever half-rate uplinks cost shows up in the ratio, not in the bound.
     a = Scenario(id="x", collective="alltoall", cc_profile="paper", bytes=4 << 20)
     b = Scenario(id="x", collective="alltoall", cc_profile="paper", bytes=4 << 20, oversub=2)
     assert roofline_s(a, RATE) == roofline_s(b, RATE)

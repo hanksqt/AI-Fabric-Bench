@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from afb.lab.gen import load_fabric
-from afb.lab.tc import fmt_rate, render
+from afb.lab.tc import drain_ns, fmt_rate, render
 
 GOLDEN = Path(__file__).parents[1] / "golden"
 FABRIC = load_fabric()
@@ -93,3 +93,10 @@ def test_rates_are_written_without_rounding(bps, text):
 def test_unknown_profile_is_rejected():
     with pytest.raises(ValueError, match="profile"):
         render(FABRIC, "papre", 100_000_000)
+
+
+def test_the_time_to_empty_a_full_queue_sets_the_shortest_useful_timeout():
+    # 6 MB at 100 Mbit/s, and through an uplink of half that rate
+    assert drain_ns("nocc-deep", 100_000_000) == 480_000_000
+    assert drain_ns("nocc-deep", 100_000_000, oversub=2) == 960_000_000
+    assert drain_ns("paper", 100_000_000) == 80_000_000

@@ -9,9 +9,11 @@ from statistics import fmean, median
 from typing import Any
 
 from afb.collectives.schedule import MS, RANKS, Scenario
+from afb.kpi.fluid import predict_ratio
 from afb.kpi.roofline import HEADERS, roofline_s
 from afb.kpi.stats import percentile, summary
 from afb.lab.gen import Fabric
+from afb.lab.probe import Qp
 from afb.wire.bth import PAYLOAD
 
 BIN_NS = 100_000_000
@@ -37,6 +39,7 @@ def convergence_ns(
 
 
 type Results = Mapping[int, Mapping[str, Any]]
+type Link = tuple[str, str]  # (leaf, spine)
 
 
 def iteration_times_ns(
@@ -131,6 +134,24 @@ def queue_depths(folder: Path, from_ns: int, to_ns: int) -> dict[str, dict[str, 
     return {port: {"p99": percentile(v, 99), "peak": max(v)} for port, v in depths.items()}
 
 
+def qp_spines(run: Mapping[str, Any]) -> dict[Qp, str]:
+    """{(src, dst, q): spine} for every QP that crosses one, from the probes of this very run."""
+    probed = {(src, dst, port): spine for src, dst, port, spine in run.get("probe_map", [])}
+    chosen = {(src, dst, q): (src, dst, port) for src, dst, q, port in run["sports"]}
+    return {qp: probed[key] for qp, key in chosen.items() if key in probed}
+
+
+def uplink_plan(run: Mapping[str, Any], results: Results, fabric: Fabric) -> dict[Link, int]:
+    """{(leaf, spine): data bytes}: what every QP sent, put on the path its probe took."""
+    plan = dict.fromkeys(((k.leaf, k.spine) for k in fabric.fabric_links), 0)
+    spine_of = qp_spines(run)
+    for result in results.values():
+        for q in result.get("requesters", []):
+            if spine := spine_of.get((q["src"], q["dst"], q["q"])):
+                plan[fabric.gpus[q["src"]].leaf, spine] += q["tx_bytes"]
+    return plan
+
+
 # What the numbers of a run are (spec Section 6.2). Every KPI below is in here.
 LABELS = {
     "jct_s": "[REAL] clock, [EMULATED] traffic",
@@ -142,7 +163,8 @@ LABELS = {
     "busbw_bps": "[EMULATED]",
     "busbw_over_line": "[EMULATED]",
     "busbw_over_b_eff": "[EMULATED]",
-    "uplinks": "[REAL]",
+    "fluid_ratio": "prediction, not a measurement",
+    "uplinks": "[REAL], plan from the probe map",
     "drops": "[REAL]",
     "ecn_marks": "[REAL]",
     "queues": "[REAL]",
@@ -187,6 +209,7 @@ def run_kpis(
                 "busbw_over_line": busbw / rate,
                 # B_eff is the payload rate the roofline allows, so this is 1 / comm_ratio
                 "busbw_over_b_eff": best / (mean - compute),
+                "fluid_ratio": predict_ratio(scn, qp_spines(run), fabric),
             }
 
     before, after = run["counters_before"]["queues"], run["counters_after"]["queues"]
@@ -197,9 +220,23 @@ def run_kpis(
 
     ports = [(node, dev) for node in fabric.switches for dev in after[node]]
     kpi["uplinks"] = {}
+    plan, spines = uplink_plan(run, results, fabric), qp_spines(run)
     for leaf in fabric.leaves:
-        loads = [grew(leaf.name, k.leaf_if, "bytes") for k in fabric.leaf_ports(leaf.name)[0]]
-        kpi["uplinks"][leaf.name] = {"bytes": loads, "mmr": mmr(loads), "jfi": jfi(loads)}
+        links = fabric.leaf_ports(leaf.name)[0]
+        loads = [grew(leaf.name, k.leaf_if, "bytes") for k in links]
+        planned = [plan[leaf.name, k.spine] for k in links]
+        mine = Counter(
+            spine for qp, spine in spines.items() if fabric.gpus[qp[0]].leaf == leaf.name
+        )
+        kpi["uplinks"][leaf.name] = {
+            "bytes": loads,
+            "mmr": mmr(loads),
+            "jfi": jfi(loads),
+            "planned_bytes": planned,
+            "planned_mmr": mmr(planned),
+            "planned_jfi": jfi(planned),
+            "subflows": [mine[k.spine] for k in links],
+        }
     for name, key in (("drops", "drops"), ("ecn_marks", "marked")):
         kpi[name] = {f"{n} {d}": count for n, d in ports if (count := grew(n, d, key))}
 

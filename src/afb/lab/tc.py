@@ -37,6 +37,12 @@ SWITCH_QUEUE = {
 }
 
 
+def drain_ns(profile: str, rate_bps: int, oversub: float = 1.0) -> int:
+    """How long a packet can wait in the slowest switch queue when that queue is full."""
+    limit = int(SWITCH_QUEUE[profile].split("limit ")[1].split()[0])
+    return int(limit * 8e9 * oversub / rate_bps)
+
+
 def fmt_rate(bps: int) -> str:
     for unit, size in (("mbit", 10**6), ("kbit", 10**3)):
         if bps % size == 0:

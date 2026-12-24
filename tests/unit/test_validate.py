@@ -25,7 +25,8 @@ def run():
         "counters_after": counters(),
         "host_cpu_idle": 0.5,
         "ecmp_width": {"leaf0": 4, "leaf1": 4},
-        "errors": [],
+        "sports": [[0, 1, 0, 50002]],
+        "probe_map": [],
     }
     ranks = {
         r: {"rank": r, "errors": [], "max_loop_lag_ns": 900_000, "icrc_errors": 0, "malformed": 0}
@@ -77,6 +78,52 @@ def test_each_gate_rejects_the_run_and_says_why(run, tmp_path, spoil, reason):
     valid, reasons = verdict(run, tmp_path)
     assert not valid
     assert len(reasons) == 1 and reason in reasons[0]
+
+
+def probed(on_wire, drops=0):
+    """GPUs 1 and 3 (leaf1) each sent 1 MB; the probes saw both go over spine2 and spine3."""
+
+    def change(record, ranks):
+        record["probe_map"] = [[1, 2, 50000, "spine2"], [3, 4, 50001, "spine3"]]
+        record["sports"] = [[1, 2, 0, 50000], [3, 4, 0, 50001], [0, 1, 0, 50002]]
+        for r, dst in ((1, 2), (3, 4), (0, 1)):
+            ranks[r]["requesters"] = [{"src": r, "dst": dst, "q": 0, "tx_bytes": 1_000_000}]
+        for when, sent in (("counters_before", (0, 0, 0, 0)), ("counters_after", on_wire)):
+            queues = record[when]["queues"]
+            queues["leaf0"] |= {f"eth{i}": port() for i in range(1, 5)}
+            queues["leaf1"] = {f"eth{i}": port() for i in range(1, 5)}
+            for i, n in enumerate(sent, 1):
+                queues["leaf1"][f"eth{i}"]["data"]["bytes"] = n
+        record["counters_after"]["queues"]["leaf1"]["eth2"]["data"]["drops"] = drops
+
+    return change
+
+
+def test_a_probed_run_is_valid_when_the_bytes_took_the_probed_paths(run, tmp_path):
+    probed((700, 1_000_000, 1_000_000, 0))(*run)
+    assert verdict(run, tmp_path) == (True, [])
+
+
+def test_packets_dropped_at_the_uplink_did_take_that_path(run, tmp_path):
+    probed((0, 1_000_000 - 100 * 1082, 1_000_000, 0), drops=100)(*run)
+    assert verdict(run, tmp_path) == (True, [])
+
+
+@pytest.mark.parametrize(
+    "on_wire", [(0, 2_000_000, 0, 0), (0, 950_000, 1_000_000, 50_000), (0, 0, 0, 0)]
+)
+def test_a_probed_run_is_rejected_when_the_bytes_went_elsewhere(run, tmp_path, on_wire):
+    probed(on_wire)(*run)
+    valid, reasons = verdict(run, tmp_path)
+    assert not valid
+    assert all("the probes say" in reason and reason.startswith("leaf1") for reason in reasons)
+
+
+def test_a_probed_run_is_rejected_when_the_other_leaf_sent_data_too(run, tmp_path):
+    probed((0, 1_000_000, 1_000_000, 0))(*run)
+    run[0]["counters_after"]["queues"]["leaf0"]["eth3"]["data"]["bytes"] = 60_000
+    valid, reasons = verdict(run, tmp_path)
+    assert not valid and len(reasons) == 1 and reasons[0].startswith("leaf0 to spine3")
 
 
 def test_drops_in_a_switch_data_queue_are_a_result_not_a_fault(run, tmp_path):

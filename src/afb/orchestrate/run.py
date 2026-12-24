@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import asdict, fields
 from datetime import datetime
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +29,7 @@ from afb.lab.calibrate import current_rate, finish, owner, start_module
 from afb.lab.checks_bgp import kernel_multipath_width
 from afb.lab.frrjson import output, require_nodes
 from afb.lab.gen import Fabric, load_fabric
-from afb.lab.probe import choose_sports
+from afb.lab.probe import candidates, choose_sports, probe
 from afb.orchestrate.validate import load_run, validate
 
 START_DELAY_S = 2.0
@@ -82,6 +83,16 @@ def qp_table(
     return table
 
 
+def rto_ns(scn: Scenario, rate_bps: int) -> int:
+    """The spec's timeout, unless a packet can sit longer than that in a full queue.
+
+    With the 6 MB queue of nocc-deep it can: 100 ms then resends data that is only waiting,
+    which fills the queue further until it overflows.
+    """
+    drain = tc.drain_ns(scn.cc_profile, rate_bps, scn.oversub)
+    return max(scale_time(RTO_REFERENCE_NS, rate_bps), drain)
+
+
 def make_job(
     run_id: str,
     transfers: Sequence[Transfer],
@@ -91,6 +102,7 @@ def make_job(
     seed: int = 0,
     dcqcn: Profile | None = None,
     duration_ms: int = 0,
+    rto_ns: int | None = None,
 ) -> dict[str, Any]:
     """Everything the agents need. limit_s is how long after the start a hung run gives up.
 
@@ -104,7 +116,7 @@ def make_job(
         "t_start_ns": start,
         "deadline_ns": start + int(limit_s * 1e9),
         "stop_ns": start + duration_ms * 1_000_000 if duration_ms else None,
-        "rto_ns": scale_time(RTO_REFERENCE_NS, rate_bps),
+        "rto_ns": rto_ns or scale_time(RTO_REFERENCE_NS, rate_bps),
         "dcqcn": asdict(dcqcn) if dcqcn else None,  # already scaled to this rate
         "qps": qps,
         "transfers": [asdict(t) for t in transfers],
@@ -191,6 +203,7 @@ def run_code() -> str:
     return fingerprint(*(f"src/afb/{p}" for p in parts), "src/afb/lab/probe.py")
 
 
+@cache  # what this process has loaded, even if the files change during a long batch
 def kpi_code() -> str:
     return fingerprint("src/afb/kpi", "src/afb/orchestrate/validate.py")
 
@@ -234,13 +247,24 @@ def run_once(scn: Scenario, seed: int) -> Path:
 
     transfers = schedule(scn, range(len(fabric.gpus)), rate)
     data = dict.fromkeys((t.src, t.dst, t.q) for t in transfers if t.q != CONTROL_QP)
-    sports = choose_sports(scn.sport_mode, data, {}, seed)
+    nvlink = scn.collective not in ("incast", "converge")
+    ports = candidates(scn.sport_mode, list(data), seed)
+    probe_map = probe(
+        fabric,
+        [
+            (src, dst, port)
+            for (src, dst, _), drawn in ports.items()
+            if fabric.path(src, dst, nvlink) == "spine"
+            for port in drawn
+        ],
+    )
+    sports = choose_sports(scn.sport_mode, ports, probe_map, fabric)
     qps = qp_table(
         fabric,
         transfers,
         rate,
         lambda src, dst, q: sports.get((src, dst, q), CONTROL_SPORT),
-        nvlink=scn.collective not in ("incast", "converge"),
+        nvlink,
     )
     profile = PROFILES.get(scn.cc_profile)
     iteration_s = roofline_s(scn, rate) + scn.compute_ms / 1000
@@ -254,6 +278,7 @@ def run_once(scn: Scenario, seed: int) -> Path:
         seed=seed,
         dcqcn=scaled(profile, rate) if profile else None,
         duration_ms=scn.duration_ms,
+        rto_ns=rto_ns(scn, rate),
     )
     folder: Path = RUNS / job["run_id"]
     folder.mkdir(parents=True)
@@ -272,6 +297,7 @@ def run_once(scn: Scenario, seed: int) -> Path:
         "machine": json.loads((RUNS / "machine.json").read_text()),
         "images": (ROOT / "images/images.lock").read_text().splitlines(),
         "sports": [[*qp, port] for qp, port in sports.items()],
+        "probe_map": [[*key, spine] for key, spine in probe_map.items()],
         "counters_before": before,
         "counters_after": snapshot(fabric),
         "host_cpu_idle": idle,

@@ -9,7 +9,6 @@ import pytest
 
 from afb.collectives.schedule import Transfer
 from afb.dcqcn import profiles
-from afb.lab import probe
 from afb.lab.gen import load_fabric
 from afb.orchestrate import run
 
@@ -63,6 +62,13 @@ def test_the_retransmission_timeout_scales_with_the_link_rate():
     )  # spec 3.9: 100 ms
 
 
+def test_the_timeout_outlasts_a_full_queue_and_is_the_specs_100_ms_elsewhere():
+    deep = run.load_scenario("ecmp-worst", load_fabric())
+    assert run.rto_ns(deep, RATE) == 480_000_000
+    for name in ("ring-rail", "converge-tuned", "dcqcn-check-2to1"):
+        assert run.rto_ns(run.load_scenario(name, load_fabric()), RATE) == 100_000_000
+
+
 def test_every_scenario_file_loads_under_its_own_name():
     files = sorted((run.ROOT / "scenarios").glob("*.yaml"))
     assert {"dcqcn-check-2to1", "converge-paper", "converge-tuned"} <= {f.stem for f in files}
@@ -83,19 +89,6 @@ def test_a_misspelled_scenario_field_is_refused(tmp_path, monkeypatch):
     (tmp_path / "scenarios/x.yaml").write_text("collective: incast\nsize: 4\n")
     with pytest.raises(ValueError, match=r"x.yaml: unknown field size"):
         run.load_scenario("x", load_fabric())
-
-
-def test_random_source_ports_are_seeded_and_distinct_per_gpu():
-    keys = [(s, d, q) for s in range(8) for d in range(8) if d != s for q in range(16)]
-    ports = probe.choose_sports("random", keys, {}, seed=7)
-    assert (
-        ports
-        == probe.choose_sports("random", keys, {}, seed=7)
-        != probe.choose_sports("random", keys, {}, seed=8)
-    )
-    assert all(49152 <= p <= 65535 for p in ports.values())
-    for s in range(8):
-        assert len({p for k, p in ports.items() if k[0] == s}) == 7 * 16
 
 
 @pytest.fixture

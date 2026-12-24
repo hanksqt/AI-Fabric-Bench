@@ -6,8 +6,13 @@ import json
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from afb.kpi.metrics import uplink_plan
+from afb.lab.gen import load_fabric
+from afb.lab.tc import FRAME
+
 MAX_LAG_NS = 5_000_000
 MIN_IDLE = 0.15
+MAX_STRAY = 0.02  # of what the busiest leaf sends up
 
 
 class Verdict(NamedTuple):
@@ -49,4 +54,26 @@ def validate(folder: Path) -> Verdict:
     for leaf, width in run["ecmp_width"].items():
         if width != 4:
             reasons.append(f"{leaf} has {width} ECMP next hops after the run, not 4")
+    reasons += stray_uplinks(run, ranks)
     return Verdict(not reasons, reasons)
+
+
+def stray_uplinks(run: dict[str, Any], ranks: dict[int, dict[str, Any]]) -> list[str]:
+    """Uplinks whose data bytes are not what the probe map says, so probes and data differ."""
+    fabric = load_fabric()
+    plan = uplink_plan(run, ranks, fabric)
+    total = max(sum(n for (up, _), n in plan.items() if up == leaf.name) for leaf in fabric.leaves)
+    if not total:
+        return []
+    reasons = []
+    for k in fabric.fabric_links:
+        then, now = (
+            run[when]["queues"][k.leaf][k.leaf_if]["data"]
+            for when in ("counters_before", "counters_after")
+        )
+        # What the full uplink queue dropped was sent there too.
+        came = now["bytes"] - then["bytes"] + (now["drops"] - then["drops"]) * FRAME
+        want = plan[k.leaf, k.spine]
+        if abs(came - want) > MAX_STRAY * total:
+            reasons.append(f"{k.leaf} to {k.spine} got {came} data bytes, the probes say {want}")
+    return reasons
