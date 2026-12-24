@@ -29,3 +29,10 @@ def icrc(src_ip: str, dst_ip: str, sport: int, body: bytes) -> bytes:
 
 def seal(src_ip: str, dst_ip: str, sport: int, body: bytes) -> bytes:
     return body + icrc(src_ip, dst_ip, sport, body)
+
+
+def verify(src_ip: str, dst_ip: str, sport: int, udp_payload: bytes) -> bool:
+    """True if the last 4 bytes are the ICRC of the rest."""
+    return len(udp_payload) >= 16 and udp_payload[-4:] == icrc(
+        src_ip, dst_ip, sport, udp_payload[:-4]
+    )
