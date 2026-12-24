@@ -29,7 +29,7 @@ build-backend = "uv_build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["tests/golden"]
+pythonpath = ["tests/golden", "tests/unit"]
 markers = ["lab: needs a deployed fabric"]
 addopts = "-m 'not lab'"
 timeout = 120
