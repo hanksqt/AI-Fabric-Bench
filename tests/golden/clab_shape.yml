@@ -1,0 +1,43 @@
+name: afb
+mgmt:
+  network: afb-mgmt
+  ipv4-subnet: 172.20.31.0/24
+topology:
+  nodes:
+    leaf0:
+      kind: linux
+      image: afb-switch:10.4.4-1
+      binds:
+        - ../src:/afb/src:ro
+        - ../runs:/afb-run
+        - configs/leaf0/frr.conf:/etc/frr/frr.conf
+        - configs/leaf0/daemons:/etc/frr/daemons
+        - configs/leaf0/vtysh.conf:/etc/frr/vtysh.conf
+      sysctls:
+        net.ipv4.ip_forward: 1
+        net.ipv4.fib_multipath_hash_policy: 1
+        net.ipv4.icmp_ratelimit: 0
+        net.ipv4.icmp_errors_use_inbound_ifaddr: 1
+        net.ipv4.conf.all.rp_filter: 0
+        net.ipv4.conf.default.rp_filter: 0
+      exec:
+        - sh -c 'test -e /proc/sys/net/ipv4/fib_multipath_hash_seed && sysctl -w net.ipv4.fib_multipath_hash_seed=2026 || true'
+    gpu00:
+      kind: linux
+      image: afb-gpu:3.14.11-1
+      binds:
+        - ../src:/afb/src:ro
+        - ../runs:/afb-run
+      sysctls:
+        net.ipv4.conf.all.rp_filter: 0
+        net.ipv4.conf.default.rp_filter: 0
+      exec:
+        - ip addr add 10.2.0.1/31 dev eth1
+        - ip addr add 10.3.0.0/31 dev eth2
+        - ip route add 10.2.0.0/16 via 10.2.0.0 dev eth1
+        - ethtool -K eth1 gro off
+        - ethtool -K eth2 gro off
+  links:
+    - endpoints: ["leaf0:eth1", "spine1:eth1"]
+    - endpoints: ["leaf0:eth5", "gpu00:eth1"]
+    - endpoints: ["gpu00:eth2", "gpu01:eth2"]

@@ -1,0 +1,288 @@
+# Generated from lab/fabric.yaml by make gen. Do not edit.
+name: afb
+mgmt:
+  network: afb-mgmt
+  ipv4-subnet: 172.20.31.0/24
+topology:
+  nodes:
+    spine1:
+      kind: linux
+      image: afb-switch:10.4.4-1
+      binds:
+      - ../src:/afb/src:ro
+      - ../runs:/afb-run
+      - configs/spine1/frr.conf:/etc/frr/frr.conf
+      - configs/spine1/daemons:/etc/frr/daemons
+      - configs/spine1/vtysh.conf:/etc/frr/vtysh.conf
+      sysctls:
+        net.ipv4.ip_forward: 1
+        net.ipv4.fib_multipath_hash_policy: 1
+        net.ipv4.icmp_ratelimit: 0
+        net.ipv4.icmp_errors_use_inbound_ifaddr: 1
+        net.ipv4.conf.all.rp_filter: 0
+        net.ipv4.conf.default.rp_filter: 0
+    spine2:
+      kind: linux
+      image: afb-switch:10.4.4-1
+      binds:
+      - ../src:/afb/src:ro
+      - ../runs:/afb-run
+      - configs/spine2/frr.conf:/etc/frr/frr.conf
+      - configs/spine2/daemons:/etc/frr/daemons
+      - configs/spine2/vtysh.conf:/etc/frr/vtysh.conf
+      sysctls:
+        net.ipv4.ip_forward: 1
+        net.ipv4.fib_multipath_hash_policy: 1
+        net.ipv4.icmp_ratelimit: 0
+        net.ipv4.icmp_errors_use_inbound_ifaddr: 1
+        net.ipv4.conf.all.rp_filter: 0
+        net.ipv4.conf.default.rp_filter: 0
+    spine3:
+      kind: linux
+      image: afb-switch:10.4.4-1
+      binds:
+      - ../src:/afb/src:ro
+      - ../runs:/afb-run
+      - configs/spine3/frr.conf:/etc/frr/frr.conf
+      - configs/spine3/daemons:/etc/frr/daemons
+      - configs/spine3/vtysh.conf:/etc/frr/vtysh.conf
+      sysctls:
+        net.ipv4.ip_forward: 1
+        net.ipv4.fib_multipath_hash_policy: 1
+        net.ipv4.icmp_ratelimit: 0
+        net.ipv4.icmp_errors_use_inbound_ifaddr: 1
+        net.ipv4.conf.all.rp_filter: 0
+        net.ipv4.conf.default.rp_filter: 0
+    spine4:
+      kind: linux
+      image: afb-switch:10.4.4-1
+      binds:
+      - ../src:/afb/src:ro
+      - ../runs:/afb-run
+      - configs/spine4/frr.conf:/etc/frr/frr.conf
+      - configs/spine4/daemons:/etc/frr/daemons
+      - configs/spine4/vtysh.conf:/etc/frr/vtysh.conf
+      sysctls:
+        net.ipv4.ip_forward: 1
+        net.ipv4.fib_multipath_hash_policy: 1
+        net.ipv4.icmp_ratelimit: 0
+        net.ipv4.icmp_errors_use_inbound_ifaddr: 1
+        net.ipv4.conf.all.rp_filter: 0
+        net.ipv4.conf.default.rp_filter: 0
+    leaf0:
+      kind: linux
+      image: afb-switch:10.4.4-1
+      binds:
+      - ../src:/afb/src:ro
+      - ../runs:/afb-run
+      - configs/leaf0/frr.conf:/etc/frr/frr.conf
+      - configs/leaf0/daemons:/etc/frr/daemons
+      - configs/leaf0/vtysh.conf:/etc/frr/vtysh.conf
+      sysctls:
+        net.ipv4.ip_forward: 1
+        net.ipv4.fib_multipath_hash_policy: 1
+        net.ipv4.icmp_ratelimit: 0
+        net.ipv4.icmp_errors_use_inbound_ifaddr: 1
+        net.ipv4.conf.all.rp_filter: 0
+        net.ipv4.conf.default.rp_filter: 0
+      exec:
+      - sh -c 'test -e /proc/sys/net/ipv4/fib_multipath_hash_seed && sysctl -w net.ipv4.fib_multipath_hash_seed=2026 || true'
+    leaf1:
+      kind: linux
+      image: afb-switch:10.4.4-1
+      binds:
+      - ../src:/afb/src:ro
+      - ../runs:/afb-run
+      - configs/leaf1/frr.conf:/etc/frr/frr.conf
+      - configs/leaf1/daemons:/etc/frr/daemons
+      - configs/leaf1/vtysh.conf:/etc/frr/vtysh.conf
+      sysctls:
+        net.ipv4.ip_forward: 1
+        net.ipv4.fib_multipath_hash_policy: 1
+        net.ipv4.icmp_ratelimit: 0
+        net.ipv4.icmp_errors_use_inbound_ifaddr: 1
+        net.ipv4.conf.all.rp_filter: 0
+        net.ipv4.conf.default.rp_filter: 0
+      exec:
+      - sh -c 'test -e /proc/sys/net/ipv4/fib_multipath_hash_seed && sysctl -w net.ipv4.fib_multipath_hash_seed=2026 || true'
+    gpu00:
+      kind: linux
+      image: afb-gpu:3.14.11-1
+      binds:
+      - ../src:/afb/src:ro
+      - ../runs:/afb-run
+      sysctls:
+        net.ipv4.conf.all.rp_filter: 0
+        net.ipv4.conf.default.rp_filter: 0
+      exec:
+      - ip addr add 10.2.0.1/31 dev eth1
+      - ip addr add 10.3.0.0/31 dev eth2
+      - ip route add 10.2.0.0/16 via 10.2.0.0 dev eth1
+      - ethtool -K eth1 gro off
+      - ethtool -K eth2 gro off
+    gpu01:
+      kind: linux
+      image: afb-gpu:3.14.11-1
+      binds:
+      - ../src:/afb/src:ro
+      - ../runs:/afb-run
+      sysctls:
+        net.ipv4.conf.all.rp_filter: 0
+        net.ipv4.conf.default.rp_filter: 0
+      exec:
+      - ip addr add 10.2.1.1/31 dev eth1
+      - ip addr add 10.3.0.1/31 dev eth2
+      - ip route add 10.2.0.0/16 via 10.2.1.0 dev eth1
+      - ethtool -K eth1 gro off
+      - ethtool -K eth2 gro off
+    gpu10:
+      kind: linux
+      image: afb-gpu:3.14.11-1
+      binds:
+      - ../src:/afb/src:ro
+      - ../runs:/afb-run
+      sysctls:
+        net.ipv4.conf.all.rp_filter: 0
+        net.ipv4.conf.default.rp_filter: 0
+      exec:
+      - ip addr add 10.2.0.3/31 dev eth1
+      - ip addr add 10.3.1.0/31 dev eth2
+      - ip route add 10.2.0.0/16 via 10.2.0.2 dev eth1
+      - ethtool -K eth1 gro off
+      - ethtool -K eth2 gro off
+    gpu11:
+      kind: linux
+      image: afb-gpu:3.14.11-1
+      binds:
+      - ../src:/afb/src:ro
+      - ../runs:/afb-run
+      sysctls:
+        net.ipv4.conf.all.rp_filter: 0
+        net.ipv4.conf.default.rp_filter: 0
+      exec:
+      - ip addr add 10.2.1.3/31 dev eth1
+      - ip addr add 10.3.1.1/31 dev eth2
+      - ip route add 10.2.0.0/16 via 10.2.1.2 dev eth1
+      - ethtool -K eth1 gro off
+      - ethtool -K eth2 gro off
+    gpu20:
+      kind: linux
+      image: afb-gpu:3.14.11-1
+      binds:
+      - ../src:/afb/src:ro
+      - ../runs:/afb-run
+      sysctls:
+        net.ipv4.conf.all.rp_filter: 0
+        net.ipv4.conf.default.rp_filter: 0
+      exec:
+      - ip addr add 10.2.0.5/31 dev eth1
+      - ip addr add 10.3.2.0/31 dev eth2
+      - ip route add 10.2.0.0/16 via 10.2.0.4 dev eth1
+      - ethtool -K eth1 gro off
+      - ethtool -K eth2 gro off
+    gpu21:
+      kind: linux
+      image: afb-gpu:3.14.11-1
+      binds:
+      - ../src:/afb/src:ro
+      - ../runs:/afb-run
+      sysctls:
+        net.ipv4.conf.all.rp_filter: 0
+        net.ipv4.conf.default.rp_filter: 0
+      exec:
+      - ip addr add 10.2.1.5/31 dev eth1
+      - ip addr add 10.3.2.1/31 dev eth2
+      - ip route add 10.2.0.0/16 via 10.2.1.4 dev eth1
+      - ethtool -K eth1 gro off
+      - ethtool -K eth2 gro off
+    gpu30:
+      kind: linux
+      image: afb-gpu:3.14.11-1
+      binds:
+      - ../src:/afb/src:ro
+      - ../runs:/afb-run
+      sysctls:
+        net.ipv4.conf.all.rp_filter: 0
+        net.ipv4.conf.default.rp_filter: 0
+      exec:
+      - ip addr add 10.2.0.7/31 dev eth1
+      - ip addr add 10.3.3.0/31 dev eth2
+      - ip route add 10.2.0.0/16 via 10.2.0.6 dev eth1
+      - ethtool -K eth1 gro off
+      - ethtool -K eth2 gro off
+    gpu31:
+      kind: linux
+      image: afb-gpu:3.14.11-1
+      binds:
+      - ../src:/afb/src:ro
+      - ../runs:/afb-run
+      sysctls:
+        net.ipv4.conf.all.rp_filter: 0
+        net.ipv4.conf.default.rp_filter: 0
+      exec:
+      - ip addr add 10.2.1.7/31 dev eth1
+      - ip addr add 10.3.3.1/31 dev eth2
+      - ip route add 10.2.0.0/16 via 10.2.1.6 dev eth1
+      - ethtool -K eth1 gro off
+      - ethtool -K eth2 gro off
+  links:
+  - endpoints:
+    - leaf0:eth1
+    - spine1:eth1
+  - endpoints:
+    - leaf0:eth2
+    - spine2:eth1
+  - endpoints:
+    - leaf0:eth3
+    - spine3:eth1
+  - endpoints:
+    - leaf0:eth4
+    - spine4:eth1
+  - endpoints:
+    - leaf1:eth1
+    - spine1:eth2
+  - endpoints:
+    - leaf1:eth2
+    - spine2:eth2
+  - endpoints:
+    - leaf1:eth3
+    - spine3:eth2
+  - endpoints:
+    - leaf1:eth4
+    - spine4:eth2
+  - endpoints:
+    - leaf0:eth5
+    - gpu00:eth1
+  - endpoints:
+    - leaf1:eth5
+    - gpu01:eth1
+  - endpoints:
+    - leaf0:eth6
+    - gpu10:eth1
+  - endpoints:
+    - leaf1:eth6
+    - gpu11:eth1
+  - endpoints:
+    - leaf0:eth7
+    - gpu20:eth1
+  - endpoints:
+    - leaf1:eth7
+    - gpu21:eth1
+  - endpoints:
+    - leaf0:eth8
+    - gpu30:eth1
+  - endpoints:
+    - leaf1:eth8
+    - gpu31:eth1
+  - endpoints:
+    - gpu00:eth2
+    - gpu01:eth2
+  - endpoints:
+    - gpu10:eth2
+    - gpu11:eth2
+  - endpoints:
+    - gpu20:eth2
+    - gpu21:eth2
+  - endpoints:
+    - gpu30:eth2
+    - gpu31:eth2

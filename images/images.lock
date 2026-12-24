@@ -1,0 +1,4 @@
+quay.io/frrouting/frr:10.4.4 quay.io/frrouting/frr@sha256:a066f5b1489c198b599dd10613f463ecb4f7c6b93098b765a6bdb0ab0b4be983
+python:3.14.11-slim-trixie python@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0
+afb-switch:10.4.4-1 tc utility, iproute2-6.15.0, Python 3.12.13
+afb-gpu:3.14.11-1 tc utility, iproute2-6.15.0, libbpf 1.5.0, Python 3.14.11

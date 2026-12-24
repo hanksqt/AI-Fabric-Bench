@@ -1,0 +1,39 @@
+lab: afb
+rate_bps: 100000000          # default; runs/calibration.json overrides it after Phase 2
+nvlink_factor: 2             # NVLink veth rate = 2 x rate_bps
+mgmt_network: afb-mgmt
+mgmt_subnet: 172.20.31.0/24
+images:
+  switch: afb-switch:10.4.4-1
+  gpu: afb-gpu:3.14.11-1
+spines:
+  spine1: {asn: 65000, loopback: 10.0.1.1}
+  spine2: {asn: 65000, loopback: 10.0.1.2}
+  spine3: {asn: 65000, loopback: 10.0.1.3}
+  spine4: {asn: 65000, loopback: 10.0.1.4}
+leaves:
+  leaf0: {asn: 65001, loopback: 10.0.2.1, rail: 0}
+  leaf1: {asn: 65002, loopback: 10.0.2.2, rail: 1}
+gpus:
+  gpu00: {rank: 0, server: 0, rail: 0, ip: 10.2.0.1, leaf: leaf0, leaf_if: eth5, leaf_ip: 10.2.0.0, nvlink_ip: 10.3.0.0, nvlink_peer: gpu01}
+  gpu01: {rank: 1, server: 0, rail: 1, ip: 10.2.1.1, leaf: leaf1, leaf_if: eth5, leaf_ip: 10.2.1.0, nvlink_ip: 10.3.0.1, nvlink_peer: gpu00}
+  gpu10: {rank: 2, server: 1, rail: 0, ip: 10.2.0.3, leaf: leaf0, leaf_if: eth6, leaf_ip: 10.2.0.2, nvlink_ip: 10.3.1.0, nvlink_peer: gpu11}
+  gpu11: {rank: 3, server: 1, rail: 1, ip: 10.2.1.3, leaf: leaf1, leaf_if: eth6, leaf_ip: 10.2.1.2, nvlink_ip: 10.3.1.1, nvlink_peer: gpu10}
+  gpu20: {rank: 4, server: 2, rail: 0, ip: 10.2.0.5, leaf: leaf0, leaf_if: eth7, leaf_ip: 10.2.0.4, nvlink_ip: 10.3.2.0, nvlink_peer: gpu21}
+  gpu21: {rank: 5, server: 2, rail: 1, ip: 10.2.1.5, leaf: leaf1, leaf_if: eth7, leaf_ip: 10.2.1.4, nvlink_ip: 10.3.2.1, nvlink_peer: gpu20}
+  gpu30: {rank: 6, server: 3, rail: 0, ip: 10.2.0.7, leaf: leaf0, leaf_if: eth8, leaf_ip: 10.2.0.6, nvlink_ip: 10.3.3.0, nvlink_peer: gpu31}
+  gpu31: {rank: 7, server: 3, rail: 1, ip: 10.2.1.7, leaf: leaf1, leaf_if: eth8, leaf_ip: 10.2.1.6, nvlink_ip: 10.3.3.1, nvlink_peer: gpu30}
+fabric_links:
+  - {leaf: leaf0, leaf_if: eth1, leaf_ip: 10.1.0.1, spine: spine1, spine_if: eth1, spine_ip: 10.1.0.0}
+  - {leaf: leaf0, leaf_if: eth2, leaf_ip: 10.1.0.3, spine: spine2, spine_if: eth1, spine_ip: 10.1.0.2}
+  - {leaf: leaf0, leaf_if: eth3, leaf_ip: 10.1.0.5, spine: spine3, spine_if: eth1, spine_ip: 10.1.0.4}
+  - {leaf: leaf0, leaf_if: eth4, leaf_ip: 10.1.0.7, spine: spine4, spine_if: eth1, spine_ip: 10.1.0.6}
+  - {leaf: leaf1, leaf_if: eth1, leaf_ip: 10.1.1.1, spine: spine1, spine_if: eth2, spine_ip: 10.1.1.0}
+  - {leaf: leaf1, leaf_if: eth2, leaf_ip: 10.1.1.3, spine: spine2, spine_if: eth2, spine_ip: 10.1.1.2}
+  - {leaf: leaf1, leaf_if: eth3, leaf_ip: 10.1.1.5, spine: spine3, spine_if: eth2, spine_ip: 10.1.1.4}
+  - {leaf: leaf1, leaf_if: eth4, leaf_ip: 10.1.1.7, spine: spine4, spine_if: eth2, spine_ip: 10.1.1.6}
+nvlinks:
+  - {a: gpu00, a_if: eth2, b: gpu01, b_if: eth2}
+  - {a: gpu10, a_if: eth2, b: gpu11, b_if: eth2}
+  - {a: gpu20, a_if: eth2, b: gpu21, b_if: eth2}
+  - {a: gpu30, a_if: eth2, b: gpu31, b_if: eth2}
