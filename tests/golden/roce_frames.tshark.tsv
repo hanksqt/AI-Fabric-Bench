@@ -1,0 +1,10 @@
+frame.len	_ws.col.protocol	ip.id	ip.flags.df	ip.dsfield.dscp	ip.dsfield.ecn	udp.srcport	udp.dstport	udp.checksum	infiniband.bth.opcode	infiniband.bth.destqp	infiniband.bth.psn	infiniband.bth.a	infiniband.reth.va	infiniband.reth.r_key	infiniband.reth.dmalen	infiniband.aeth.syndrome	infiniband.aeth.msn	infiniband.immdt	infiniband.invariant.crc
+1098	RRoCE	0x0000	True	26	2	49152	4791	0x0000	6	0x000101	0	False	0x0000000000001000	0x0000abcd	3072				0xcc4f0d48
+1082	RRoCE	0x0000	True	26	2	49152	4791	0x0000	7	0x000101	1	False							0x46c57724
+1086	RRoCE	0x0000	True	26	2	49152	4791	0x0000	9	0x000101	2	True						00000007,00000007	0x63a9152c
+62	RRoCE	0x0000	True	48	0	49153	4791	0x0000	17	0x000201	2	False				31	1		0x5c278d76
+62	RRoCE	0x0000	True	48	0	49153	4791	0x0000	17	0x000201	1	False				96	1		0x46ed7102
+74	RRoCE	0x0000	True	48	0	49153	4791	0x0000	129	0x000201	0	False							
+1082	RRoCE	0x0000	True	26	2	49152	4791	0x0000	8	0x000101	5	False							0xa44d421e
+174	RRoCE	0x0000	True	26	2	49152	4791	0x0000	10	0x000101	6	True	0x0000000000002000	0x0000abcd	100				0x48e2af2e
+78	RRoCE	0x0000	True	26	2	49152	4791	0x0000	11	0x000101	7	False	0x0000000000000000	0x00000000	0			00000040,00000040	0xaa7e52d3
