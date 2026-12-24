@@ -46,8 +46,9 @@ def owner() -> str:
     return f"{os.getuid()}:{os.getgid()}"
 
 
-def finish(node: str, proc: subprocess.Popen[str], timeout: float) -> str:
-    out, err = proc.communicate(timeout=timeout)
+def finish(node: str, proc: subprocess.Popen[str], timeout: float, text: str | None = None) -> str:
+    """Send text to its input if given, wait for its end, return its output."""
+    out, err = proc.communicate(text, timeout=timeout)
     if proc.returncode != 0:
         raise NodeCommandError(f"{node}: {err.strip() or f'exit code {proc.returncode}'}")
     return out

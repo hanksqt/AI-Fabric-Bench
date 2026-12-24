@@ -8,7 +8,7 @@ from dataclasses import dataclass
 COLLECTIVES = ("ring_allreduce", "alltoall", "incast", "converge")
 RANKS = 8  # every GPU of the fabric takes part in a ring or an AllToAll
 CC_PROFILES = ("nocc", "nocc-deep", "late", "paper", "tuned")
-SPORT_MODES = ("random",)
+SPORT_MODES = ("random", "aware", "worst")
 CONTROL_QP = 255  # incast tokens; single control packets, never acknowledged
 MS = 1_000_000
 

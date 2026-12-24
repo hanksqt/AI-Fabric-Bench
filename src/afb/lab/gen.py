@@ -97,10 +97,10 @@ class Fabric:
     def gpu(self, name: str) -> Gpu:
         return next(g for g in self.gpus if g.name == name)
 
-    def path(self, src: int, dst: int) -> str:
+    def path(self, src: int, dst: int, nvlink: bool = True) -> str:
         """How two ranks reach each other: "nvlink", "leaf" (one leaf) or "spine"."""
         a, b = self.gpus[src], self.gpus[dst]
-        if a.server == b.server:
+        if nvlink and a.server == b.server:
             return "nvlink"
         return "leaf" if a.leaf == b.leaf else "spine"
 
