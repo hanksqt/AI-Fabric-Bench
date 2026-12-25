@@ -1,0 +1,10 @@
+# 4:1 incast into gpu00, tuned DCQCN, and the receiver admits at most 64 packets at a time.
+collective: incast
+senders: [gpu10, gpu20, gpu11, gpu21]
+target: gpu00
+bytes: 2097152
+compute_ms: 100
+warmup: 5
+iterations: 50
+cc_profile: admission
+seeds: [1, 2, 3]

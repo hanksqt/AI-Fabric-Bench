@@ -1,0 +1,10 @@
+# 4:1 incast into gpu00, no congestion control, 1 MB switch buffer.
+collective: incast
+senders: [gpu10, gpu20, gpu11, gpu21]
+target: gpu00
+bytes: 2097152
+compute_ms: 100
+warmup: 5
+iterations: 50
+cc_profile: nocc
+seeds: [1, 2, 3]
