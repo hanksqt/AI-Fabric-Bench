@@ -43,6 +43,7 @@ class Requester:
         self.acked_psn = 0  # every PSN below this one is acknowledged
         self.last_progress_ns = 0
         self.next_tx_ns = 0
+        self.psn_limit = PSN_SPACE  # with admission the target raises it from 0, grant by grant
         self._end_psn = 0  # one past the last PSN of the last posted message
         self._sent_psn = 0  # one past the highest PSN ever sent
         self._last_nak = -1
@@ -68,7 +69,8 @@ class Requester:
         self._end_psn = end
 
     def _sendable(self) -> bool:
-        return self.next_psn < self._end_psn and self.next_psn - self.acked_psn < WINDOW
+        end = min(self._end_psn, self.psn_limit)
+        return self.next_psn < end and self.next_psn - self.acked_psn < WINDOW
 
     def next_packet(self, now_ns: int) -> OutPacket | None:
         """The next data packet if one is due, else None. A returned packet counts as sent."""
@@ -132,6 +134,10 @@ class Requester:
         self._counters["naks_rx"] += 1
         self._counters["retx_packets"] += self.next_psn - psn
         self.next_psn = psn
+
+    def on_grant(self, limit: int) -> None:
+        """The target allows every PSN below limit."""
+        self.psn_limit = max(self.psn_limit, limit)
 
     def on_cnp(self, now_ns: int) -> None:
         self._counters["cnps_rx"] += 1

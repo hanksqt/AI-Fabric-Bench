@@ -5,11 +5,15 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from afb.dcqcn.profiles import PROFILES
+
 COLLECTIVES = ("ring_allreduce", "alltoall", "incast", "converge")
 RANKS = 8  # every GPU of the fabric takes part in a ring or an AllToAll
-CC_PROFILES = ("nocc", "nocc-deep", "late", "paper", "tuned")
+CC_PROFILES = ("nocc", "nocc-deep", *PROFILES)
 SPORT_MODES = ("random", "aware", "worst")
-CONTROL_QP = 255  # incast tokens; single control packets, never acknowledged
+# QP indexes of single control packets, which are never acknowledged
+ADMISSION_QP = 253  # RTS and grants
+CONTROL_QP = 255  # incast tokens
 MS = 1_000_000
 
 

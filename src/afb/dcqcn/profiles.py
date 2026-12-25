@@ -47,6 +47,8 @@ PROFILES = {
     ),
     "late": PAPER,  # same end points; the switch starts marking at 75% of the buffer
 }
+PROFILES["admission"] = PROFILES["tuned"]  # and the target grants what may be sent
+PROFILES |= {f"sweep-{kmin}": PAPER for kmin in (5_000, 100_000, 1_000_000, 5_000_000)}
 
 
 def scale_time(reference_ns: int, rate_bps: int) -> int:

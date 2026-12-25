@@ -11,7 +11,8 @@ from collections import defaultdict, deque
 from typing import Any
 
 from afb.agent.sockets import TOS_CONTROL, qp_socket, rx_socket
-from afb.collectives.schedule import CONTROL_QP, Transfer
+from afb.collectives.schedule import ADMISSION_QP, CONTROL_QP, Transfer
+from afb.dcqcn.admission import GRANT, RTS, Admission
 from afb.dcqcn.np import DcqcnNp
 from afb.dcqcn.profiles import Profile
 from afb.dcqcn.rp import DcqcnRp
@@ -164,12 +165,20 @@ class Agent:
         }
         self.token_out = {q["dst"]: _TokenQp(q) for q in out if q["q"] == CONTROL_QP}
         self.token_in = {q["peer_qpn"]: _TokenQp(q) for q in back if q["q"] == CONTROL_QP}
+        # Receiver-driven admission: peers and QP indexes are enough to name a QP on either side.
+        self.admission = Admission(self.recv) if job.get("admission") else None
+        self.send_to = {(q.spec["dst"], q.spec["q"]): q for q in self.send.values()}
+        self.recv_from = {(q.spec["src"], q.spec["q"]): n for n, q in self.recv.items()}
+        self.admission_psn = 0
+        if self.admission:
+            for sender in self.send.values():
+                sender.req.psn_limit = 0
         self._plan([Transfer(**{**t, "deps": tuple(t["deps"])}) for t in job["transfers"]])
 
     def _plan(self, transfers: list[Transfer]) -> None:
         """Announce what arrives here, and index what this rank sends by what it waits for."""
-        send_qp = {(q.spec["dst"], q.spec["q"]): q for q in self.send.values()}
-        recv_qp = {(q.spec["src"], q.spec["q"]): q for q in self.recv.values()}
+        send_qp = self.send_to
+        recv_qp = {key: self.recv[n] for key, n in self.recv_from.items()}
         token_in = {q.spec["src"]: q for q in self.token_in.values()}
         self.qp_of: dict[int, _SendQp] = {}
         self.waiting: dict[int, int] = {}
@@ -206,7 +215,11 @@ class Agent:
                 self._send_token(t)
                 self._sent(t.id, now)
             else:
-                self.qp_of[t.id].req.post(t.id, t.bytes, t.imm)
+                qp = self.qp_of[t.id]
+                qp.req.post(t.id, t.bytes, t.imm)
+                if self.admission:
+                    packets = -(-t.bytes // PAYLOAD)
+                    self._send_admission(RTS, t.dst, t.q, packets, qp.src_ip, qp.dst[0])
 
     def _sent(self, transfer_id: int, now: int) -> None:
         self.sent[transfer_id][1] = now
@@ -242,7 +255,10 @@ class Agent:
             if headers.bth.opcode in (bth.ACKNOWLEDGE, bth.CNP):
                 self._on_control(headers, now)
             elif headers.bth.opcode == bth.WRITE_ONLY_IMM:
-                self._on_token(headers, now)
+                if headers.bth.dest_qp & 0xFF == ADMISSION_QP:
+                    self._on_admission(headers)
+                else:
+                    self._on_token(headers, now)
             else:
                 ce = any(
                     level == socket.IPPROTO_IP and kind == socket.IP_TOS and value[0] & 3 == 3
@@ -273,6 +289,7 @@ class Agent:
         payload_len = len(data) - offset - ICRC
         sent_at = _TS.unpack_from(data, offset)[0] if payload_len >= _TS.size else None
         qp.rx_bins[(now - self.t_start) // RX_BIN_NS] += payload_len
+        before = qp.resp.expected_psn
         for reply in qp.resp.on_data(headers, payload_len, ce, sent_at, now):
             self._send_control(qp, reply)
         for done in qp.resp.completions():
@@ -280,6 +297,35 @@ class Agent:
                 self.errors.append(f"transfer {done.msg_id}: {done.error}")
             if done.msg_id is not None:
                 self._received(done.msg_id, now)
+        if self.admission:
+            self._send_grants(self.admission.on_received(qp.resp.expected_psn - before))
+
+    def _on_admission(self, headers: Headers) -> None:
+        """An RTS from a peer that wants to send here, or a grant from one we send to."""
+        peer = headers.bth.dest_qp >> 8 & 0xF
+        kind = headers.reth.va if headers.reth else 0
+        q, value = (headers.imm or 0) >> 24, (headers.imm or 0) & 0xFFFFFF
+        if self.admission and kind == RTS and (peer, q) in self.recv_from:
+            self._send_grants(self.admission.on_rts(self.recv_from[peer, q], value))
+        elif self.admission and kind == GRANT and (peer, q) in self.send_to:
+            self.send_to[peer, q].req.on_grant(value)
+        else:
+            self.malformed += 1
+
+    def _send_grants(self, grants: list[Any]) -> None:
+        for n, limit in grants:
+            qp = self.recv[n]
+            peer, q = qp.spec["src"], qp.spec["q"]
+            self._send_admission(GRANT, peer, q, limit, qp.local_ip, qp.peer_ip)
+
+    def _send_admission(
+        self, kind: int, peer: int, q: int, value: int, src_ip: str, dst_ip: str
+    ) -> None:
+        dest_qp = 0x100000 | peer << 12 | self.rank << 8 | ADMISSION_QP
+        head = Bth(bth.WRITE_ONLY_IMM, dest_qp, self.admission_psn)
+        self.admission_psn = (self.admission_psn + 1) % (1 << 24)
+        body = Headers(head, Reth(kind, 0, 0), q << 24 | value).pack()
+        self._put_control(self.controls[src_ip], src_ip, dst_ip, body)
 
     def _on_token(self, headers: Headers, now: int) -> None:
         qp = self.token_in.get(headers.bth.dest_qp)
