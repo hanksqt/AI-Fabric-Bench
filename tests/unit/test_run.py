@@ -7,6 +7,7 @@ from dataclasses import asdict
 
 import pytest
 
+from afb.checks import p5
 from afb.collectives.schedule import Transfer
 from afb.dcqcn import profiles
 from afb.lab.gen import load_fabric
@@ -89,6 +90,27 @@ def test_a_misspelled_scenario_field_is_refused(tmp_path, monkeypatch):
     (tmp_path / "scenarios/x.yaml").write_text("collective: incast\nsize: 4\n")
     with pytest.raises(ValueError, match=r"x.yaml: unknown field size"):
         run.load_scenario("x", load_fabric())
+
+
+def test_a_repeated_run_keeps_its_prefix_and_a_check_stays_out_of_the_report(tmp_path, monkeypatch):
+    tried = []
+
+    def once(scn, seed, prefix=""):
+        folder = tmp_path / f"{prefix}{scn.id}-s{seed}-2027010{len(tried)}T000000"
+        folder.mkdir()
+        tried.append(folder.name)
+        verdict = {"valid": len(tried) > 1, "reasons": ["loop lag"]}
+        (folder / "run.json").write_text(json.dumps(verdict))
+        return folder
+
+    monkeypatch.setattr(run, "RUNS", tmp_path)
+    monkeypatch.setattr(run, "run_once", once)
+    monkeypatch.setattr(run, "load_run", lambda f: (json.loads((f / "run.json").read_text()), {}))
+    monkeypatch.setattr(p5, "require_nodes", lambda nodes: None)
+    monkeypatch.setattr(p5, "load_run", run.load_run)
+    p5.one_run("dcqcn-check-2to1", 1)
+    assert [name.split("-s1-")[0] for name in tried] == ["check-dcqcn-check-2to1"] * 2
+    assert run.find_run(run.load_scenario("dcqcn-check-2to1", load_fabric()), 1) is None
 
 
 def test_an_interrupted_run_stops_its_agents(job, monkeypatch):

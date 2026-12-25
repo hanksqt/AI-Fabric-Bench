@@ -12,7 +12,16 @@ import yaml
 
 from afb import ROOT, RUNS
 from afb.lab.gen import Fabric, load_fabric
-from afb.orchestrate.run import find_run, load_scenario, run, run_code, run_once, usable
+from afb.orchestrate.run import (
+    find_run,
+    judge,
+    kpi_code,
+    load_scenario,
+    run,
+    run_code,
+    run_once,
+    usable,
+)
 from afb.sim import whatif
 
 QUICK_SEEDS, QUICK_ITERATIONS = 3, 10
@@ -55,7 +64,11 @@ def invalid_runs() -> tuple[list[Record], int]:
     rejected = []
     for path in sorted(RUNS.glob("*/run.json")):
         record = json.loads(path.read_text())
-        if not usable(record):
+        if not record.get("valid") and record.get("run_code") == run_code():
+            if record["kpi_code"] != kpi_code():  # the gates have changed since
+                judge(path.parent)
+                record = json.loads(path.read_text())
+        if "valid" in record and not usable(record):  # the first runs of all were never judged
             rejected.append(record)
     current = [r for r in rejected if r.get("run_code") == run_code()]
     return current, len(rejected) - len(current)

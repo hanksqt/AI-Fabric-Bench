@@ -41,7 +41,8 @@ type Run = tuple[dict[str, Any], dict[int, dict[str, Any]]]
 
 def one_run(name: str, seed: int) -> Run:
     require_nodes(fabric().nodes)
-    folder: Path = run(load_scenario(name, fabric()), seed)
+    # A name of its own, because this check measures every time and the report must not change.
+    folder: Path = run(load_scenario(name, fabric()), seed, prefix="check-")
     record, results = load_run(folder)
     if not record["valid"]:
         raise RuntimeError("; ".join(record["reasons"]))

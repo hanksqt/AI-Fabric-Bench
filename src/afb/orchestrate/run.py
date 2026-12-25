@@ -364,13 +364,13 @@ def usable(record: dict[str, Any]) -> bool:
     return bool(record["valid"] or record.get("did_not_finish"))
 
 
-def run(scn: Scenario, seed: int) -> Path:
+def run(scn: Scenario, seed: int, prefix: str = "") -> Path:
     """run_once, repeated one time if a validity gate rejected the run."""
-    folder = run_once(scn, seed)
+    folder = run_once(scn, seed, prefix)
     record, _ = load_run(folder)
     if not usable(record):
         print(f"{folder.name} is invalid, once more: {'; '.join(record['reasons'][:3])}")
-        folder = run_once(scn, seed)
+        folder = run_once(scn, seed, prefix)
     return folder
 
 
