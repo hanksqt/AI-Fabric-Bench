@@ -8,8 +8,10 @@ from typing import Any
 
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
+from matplotlib.patches import FancyBboxPatch
 
 from afb import ROOT
+from afb.kpi.metrics import qp_spines
 from afb.kpi.stats import spread
 from afb.lab.gen import load_fabric
 from afb.orchestrate.run import load_scenario
@@ -231,7 +233,112 @@ def pause_by_n(runs: Runs) -> None:
     save(fig, "pause_by_n")
 
 
-PICTURES = (ecmp_by_q, ecmp_fluid, incast_ratio, incast_cdf, pause_by_n)
+def bare(ax: Axes, width: float, low: float, high: float) -> None:
+    """A drawing board: no axes, one unit is as wide as it is high."""
+    ax.set_xlim(0, width)
+    ax.set_ylim(low, high)
+    ax.set_aspect("equal")
+    ax.axis("off")
+
+
+def box(ax: Axes, x: float, y: float, w: float, text: str, hue: str, below: str = "") -> None:
+    """A device, centred on x and y, with its name and a line of detail."""
+    shape = FancyBboxPatch(
+        (x - w / 2, y - 0.3),
+        w,
+        0.6,
+        boxstyle="round,pad=0,rounding_size=0.08",
+        facecolor=SURFACE,
+        edgecolor=hue,
+        linewidth=1.8,
+        zorder=3,
+    )
+    ax.add_patch(shape)
+    up = 0.1 if below else 0
+    look: dict[str, Any] = {"ha": "center", "va": "center", "zorder": 4}
+    ax.text(x, y + up, text, color=INK, fontsize=9, fontweight="bold", **look)
+    if below:
+        ax.text(x, y - 0.14, below, color=QUIET, fontsize=7, **look)
+
+
+def topology(_: Runs) -> None:
+    """The lab as lab/fabric.yaml defines it."""
+    fabric = load_fabric()
+    fig, (ax,) = canvas(9.6, 4.9)
+    bare(ax, 12, 0.3, 5.7)
+    spine_x = {s.name: 1.8 + 2.8 * i for i, s in enumerate(fabric.spines)}
+    leaf_x = {leaf.name: 3.2 + 5.6 * i for i, leaf in enumerate(fabric.leaves)}
+    hue = {leaf.name: HUES[i] for i, leaf in enumerate(fabric.leaves)}
+    gpu_x = {g.name: 0.85 + 3 * g.server + 1.3 * g.rail for g in fabric.gpus}
+    for k in fabric.fabric_links:
+        ax.plot([leaf_x[k.leaf], spine_x[k.spine]], [3.7, 5.3], color=hue[k.leaf], linewidth=1.6)
+    for g in fabric.gpus:
+        ax.plot([leaf_x[g.leaf], gpu_x[g.name]], [3.7, 1.3], color=hue[g.leaf], linewidth=1.6)
+    for n in fabric.nvlinks:
+        ax.plot([gpu_x[n.a], gpu_x[n.b]], [1.3, 1.3], color=QUIET, linewidth=4)
+    for s in fabric.spines:
+        box(ax, spine_x[s.name], 5.3, 1.5, s.name, QUIET, f"AS {s.asn}")
+    for leaf in fabric.leaves:
+        box(
+            ax,
+            leaf_x[leaf.name],
+            3.7,
+            2.2,
+            leaf.name,
+            hue[leaf.name],
+            f"rail {leaf.rail}, AS {leaf.asn}",
+        )
+    for g in fabric.gpus:
+        box(ax, gpu_x[g.name], 1.3, 0.96, g.name, hue[g.leaf], g.ip)
+    for server in sorted({g.server for g in fabric.gpus}):
+        middle = 1.5 + 3 * server
+        frame = FancyBboxPatch(
+            (middle - 1.35, 0.35),
+            2.7,
+            1.5,
+            boxstyle="round,pad=0,rounding_size=0.12",
+            facecolor="#f6f6f6",
+            edgecolor=GRID,
+            zorder=0,
+        )
+        ax.add_patch(frame)
+        ax.text(middle, 0.62, f"server {server}", color=QUIET, fontsize=8, ha="center", va="center")
+    title(
+        ax,
+        f"{len(fabric.spines)} spines, {len(fabric.leaves)} leaves, {len(fabric.gpus)} GPUs",
+        "Blue is rail 0 and orange is rail 1. The bar between two GPUs is their NVLink.",
+    )
+    save(fig, "topology")
+
+
+def collision(runs: Runs) -> None:
+    """The spines that the four crossing flows of the ring took, in two stored runs."""
+    fabric = load_fabric()
+    shown = (("ecmp-random-q1", "The kernel hashes"), ("ecmp-aware", "Source ports picked by path"))
+    fig, axes = canvas(9.6, 3.3, panels=len(shown))
+    for ax, (name, what) in zip(axes, shown, strict=True):
+        bare(ax, 8, 0.1, 4.5)
+        run = runs[name][0]
+        paths = {qp[0]: used[0] for qp, used in qp_spines(run).items()}
+        spine_x = {s.name: 1.1 + 1.93 * i for i, s in enumerate(fabric.spines)}
+        rank_x = dict(zip(sorted(paths), spine_x.values(), strict=True))
+        for spine, x in spine_x.items():
+            flows = [r for r in sorted(paths) if paths[r] == spine]
+            ax.plot([4, x], [2.2, 4.1], color=GRID, linewidth=1.5, zorder=1)
+            for i, r in enumerate(flows):
+                shift = 0.16 * (i - (len(flows) - 1) / 2)
+                hue = HUES[sorted(paths).index(r)]
+                ax.plot([4 + shift, x + shift], [2.2, 4.1], color=hue, linewidth=3, zorder=2)
+            box(ax, x, 4.1, 1.5, spine, QUIET, f"{len(flows)} flow{'s' * (len(flows) != 1)}")
+        for i, (r, x) in enumerate(rank_x.items()):
+            ax.plot([x, 4 + 0.16 * (i - 1.5)], [0.5, 2.2], color=HUES[i], linewidth=3, zorder=1)
+            box(ax, x, 0.5, 1.2, fabric.gpus[r].name, HUES[i])
+        box(ax, 4, 2.2, 1.7, "leaf1", INK)
+        title(ax, what, f"Seed {run['seed']}, JCT ratio {run['kpi']['jct_ratio']:.2f} {EMULATED}")
+    save(fig, "collision")
+
+
+PICTURES = (topology, collision, ecmp_by_q, ecmp_fluid, incast_ratio, incast_cdf, pause_by_n)
 
 
 def draw(runs: Runs) -> None:

@@ -112,6 +112,11 @@ def runs(tmp_path, monkeypatch):
                 else:
                     scn = lab_runs.load_scenario(name, FABRIC)
                     record |= code | {"scenario": asdict(scn), "kpi": lab_kpi(scn, rng)}
+                    crossing = [(1, 2), (3, 4), (5, 6), (7, 0)]
+                    record["sports"] = [[a, b, 0, 50_000 + a] for a, b in crossing]
+                    record["probe_map"] = [
+                        [a, b, 50_000 + a, f"spine{1 + a // 4}"] for a, b in crossing
+                    ]
                 if name in COLLAPSED:
                     record["kpi"] = cut_off(record["kpi"])
                     if not suite.is_sim(name):
@@ -295,4 +300,4 @@ def test_the_pictures_are_the_same_bytes_every_time(runs, tmp_path, monkeypatch)
     first = {p.name: p.read_bytes() for p in (tmp_path / "img").iterdir()}
     plots.draw(found)
     assert {p.name: p.read_bytes() for p in (tmp_path / "img").iterdir()} == first
-    assert len(first) == len(plots.PICTURES) == 5
+    assert len(first) == len(plots.PICTURES) == 7
