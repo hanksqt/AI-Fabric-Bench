@@ -6,7 +6,7 @@ GPU_IMAGE := afb-gpu:3.14.11-1
 BASE_IMAGES := quay.io/frrouting/frr:10.4.4 python:3.14.11-slim-trixie
 
 .DEFAULT_GOAL := help
-.PHONY: help setup lint test images gen check-gen deploy destroy calibrate check-all
+.PHONY: help setup lint test images gen check-gen deploy destroy calibrate sim sim-test check-all
 
 help: ## show this list
 	@grep -hE '^[a-zA-Z0-9%-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | expand -t 18
@@ -48,3 +48,12 @@ check-p%: ## acceptance check of one phase, for example make check-p0
 
 check-all: ## every phase check built so far
 	@$(UV) run python -m afb.checks all
+
+sim: build/afbsim ## build the PFC simulator (needs only gcc)
+
+build/afbsim: $(wildcard sim/src/*)
+	@mkdir -p build
+	gcc -std=c11 -O2 -Wall -Wextra -Werror -o $@ sim/src/*.c -lm
+
+sim-test: sim ## the simulator against hand calculations
+	./build/afbsim --selftest all
