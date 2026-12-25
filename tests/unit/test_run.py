@@ -133,6 +133,24 @@ def test_a_run_from_another_lab_rate_or_scenario_is_never_reused(stored, change)
     assert run.find_run(scn, 1) is None
 
 
+def test_a_run_that_collapsed_is_a_result_and_not_repeated(stored):
+    scn, store = stored
+    folder = store("20261224T100000", valid=False, did_not_finish=True)
+    assert run.find_run(scn, 1) == folder
+
+
+def test_a_stored_run_is_judged_by_todays_gates_before_it_is_used(stored, monkeypatch):
+    scn, store = stored
+    folder = store("20261224T100000", valid=False, kpi_code="older gates")
+
+    def judge(folder):
+        record = json.loads((folder / "run.json").read_text())
+        (folder / "run.json").write_text(json.dumps(record | {"did_not_finish": True}))
+
+    monkeypatch.setattr(run, "judge", judge)
+    assert run.find_run(scn, 1) == folder
+
+
 def test_a_run_from_earlier_agent_code_is_only_reused_when_allowed(stored):
     scn, store = stored
     old = store("20261224T100000", run_code="older agent")

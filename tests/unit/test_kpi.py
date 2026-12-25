@@ -12,6 +12,7 @@ from afb.kpi.metrics import (
     iteration_times_ns,
     jfi,
     mmr,
+    unfinished,
 )
 from afb.kpi.roofline import ring_s, roofline_s, wire_bytes
 from afb.kpi.stats import percentile, spread, summary
@@ -142,6 +143,20 @@ def test_an_iteration_nobody_finished_has_no_time():
     transfers = [{"id": 0, "iteration": 0}, {"id": 1, "iteration": 1}]
     with pytest.raises(ValueError, match="iteration 1"):
         iteration_times_ns(transfers, {0: {"received": [[0, 110]]}}, t_start_ns=100)
+
+
+def test_a_run_cut_off_by_the_time_limit_gives_a_lower_bound():
+    transfers = [{"id": i, "iteration": i // 2} for i in range(8)]
+    results = {0: {"received": [[2, 57], [3, 57], [1, 58], [0, 58], [6, 121]]}}
+    # 2 of 4 iterations done after 163.5 s, so the first 3 took more than 54.5 s each on average.
+    assert unfinished(transfers, results, 163.5, best=0.7, compute=0.1) == {
+        "iterations_done": 2,
+        "jct_ratio_above": pytest.approx(68.125),
+        "comm_ratio_above": pytest.approx(77.714, abs=1e-3),
+    }
+    nothing = unfinished(transfers, {0: {"received": []}}, 250.0, best=1.2, compute=0.05)
+    assert nothing["iterations_done"] == 0
+    assert nothing["jct_ratio_above"] == pytest.approx(200.0)
 
 
 def test_percentiles_of_a_list():

@@ -30,7 +30,7 @@ from afb.lab.checks_bgp import kernel_multipath_width
 from afb.lab.frrjson import output, require_nodes
 from afb.lab.gen import Fabric, load_fabric
 from afb.lab.probe import candidates, choose_sports, probe
-from afb.orchestrate.validate import load_run, validate
+from afb.orchestrate.validate import did_not_finish, load_run, validate
 
 START_DELAY_S = 2.0
 SAMPLE_MS = 20
@@ -103,6 +103,7 @@ def make_job(
     dcqcn: Profile | None = None,
     duration_ms: int = 0,
     rto_ns: int | None = None,
+    admission: bool = False,
 ) -> dict[str, Any]:
     """Everything the agents need. limit_s is how long after the start a hung run gives up.
 
@@ -118,6 +119,7 @@ def make_job(
         "stop_ns": start + duration_ms * 1_000_000 if duration_ms else None,
         "rto_ns": rto_ns or scale_time(RTO_REFERENCE_NS, rate_bps),
         "dcqcn": asdict(dcqcn) if dcqcn else None,  # already scaled to this rate
+        "admission": admission,
         "qps": qps,
         "transfers": [asdict(t) for t in transfers],
         "host_uid": os.getuid(),
@@ -279,6 +281,7 @@ def run_once(scn: Scenario, seed: int) -> Path:
         dcqcn=scaled(profile, rate) if profile else None,
         duration_ms=scn.duration_ms,
         rto_ns=rto_ns(scn, rate),
+        admission=scn.cc_profile == "admission",
     )
     folder: Path = RUNS / job["run_id"]
     folder.mkdir(parents=True)
@@ -320,25 +323,31 @@ def judge(folder: Path) -> None:
     verdict = validate(folder)
     record, results = load_run(folder)
     record |= {"valid": verdict.valid, "reasons": verdict.reasons, "kpi_code": kpi_code()}
+    record["did_not_finish"] = did_not_finish(record, verdict.reasons)
     record |= {"kpi": {}, "kpi_labels": metrics.LABELS}
-    if verdict.valid:
+    if usable(record):
         job = json.loads((folder / "job.json").read_text())
         record["kpi"] = metrics.run_kpis(folder, record, job, results, load_fabric())
     write_record(folder, record)
+
+
+def usable(record: dict[str, Any]) -> bool:
+    """Valid, or without an end for a reason that is itself the result."""
+    return bool(record["valid"] or record.get("did_not_finish"))
 
 
 def run(scn: Scenario, seed: int) -> Path:
     """run_once, repeated one time if a validity gate rejected the run."""
     folder = run_once(scn, seed)
     record, _ = load_run(folder)
-    if not record["valid"]:
+    if not usable(record):
         print(f"{folder.name} is invalid, once more: {'; '.join(record['reasons'][:3])}")
         folder = run_once(scn, seed)
     return folder
 
 
 def find_run(scn: Scenario, seed: int, same_code: bool = False) -> Path | None:
-    """The newest valid run of exactly this scenario, seed, link rate and lab."""
+    """The newest usable run of exactly this scenario, seed, link rate and lab."""
     want = json.loads(json.dumps(asdict(scn)))
     for folder in sorted(RUNS.glob(f"{scn.id}-s{seed}-*"), reverse=True):
         if not (folder / "run.json").exists():
@@ -346,13 +355,14 @@ def find_run(scn: Scenario, seed: int, same_code: bool = False) -> Path | None:
         record = json.loads((folder / "run.json").read_text())
         if (
             (record["scenario"], record["rate_bps"]) == (want, current_rate())
-            and record["valid"]
             and record.get("lab_code") == lab_code()
             and (not same_code or record["run_code"] == run_code())
         ):
             if record["kpi_code"] != kpi_code():
                 judge(folder)
-            return folder
+                record = json.loads((folder / "run.json").read_text())
+            if usable(record):
+                return folder
     return None
 
 

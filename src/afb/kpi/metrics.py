@@ -57,6 +57,28 @@ def iteration_times_ns(
     return [b - a for a, b in zip(marks, marks[1:], strict=False)]
 
 
+def unfinished(
+    transfers: Sequence[Mapping[str, Any]],
+    results: Results,
+    elapsed_s: float,
+    best: float,
+    compute: float,
+) -> dict[str, float]:
+    """What is known of a run that the time limit cut off: only how slow it was at least.
+
+    The iteration under way had not ended, so the mean up to and including it is above this.
+    """
+    arrived = {i for result in results.values() for i, _ in result.get("received", [])}
+    open_ones = {t["iteration"] for t in transfers if t["id"] not in arrived}
+    done = len({t["iteration"] for t in transfers} - open_ones)
+    mean = elapsed_s / (done + 1)
+    return {
+        "iterations_done": done,
+        "jct_ratio_above": mean / (best + compute),
+        "comm_ratio_above": (mean - compute) / best,
+    }
+
+
 def busbw_factor(collective: str, n: int) -> float:
     """nccl-tests: bus bandwidth over S / t, the wire speed the algorithm needs per rank."""
     return {"ring_allreduce": 2 * (n - 1) / n, "alltoall": (n - 1) / n}[collective]
@@ -159,12 +181,17 @@ LABELS = {
     "roofline_s": "[EMULATED]",
     "jct_ratio": "[EMULATED]",
     "comm_ratio": "[EMULATED]",
+    "warmup_comm_ratios": "[EMULATED]",
     "algbw_bps": "[EMULATED]",
     "busbw_bps": "[EMULATED]",
     "busbw_over_line": "[EMULATED]",
     "busbw_over_b_eff": "[EMULATED]",
     "fluid_ratio": "prediction, not a measurement",
     "uplinks": "[REAL], plan from the probe map",
+    "iterations_done": "[EMULATED]",
+    "jct_ratio_above": "[EMULATED]",
+    "comm_ratio_above": "[EMULATED]",
+    "lost_data": "[EMULATED]",
     "drops": "[REAL]",
     "ecn_marks": "[REAL]",
     "queues": "[REAL]",
@@ -180,7 +207,7 @@ LABELS = {
 def run_kpis(
     folder: Path, run: Mapping[str, Any], job: Mapping[str, Any], results: Results, fabric: Fabric
 ) -> dict[str, Any]:
-    """Every KPI of one finished run."""
+    """Every KPI of one run."""
     scn, rate, start = Scenario(**run["scenario"]), run["rate_bps"], job["t_start_ns"]
     end = max((at for r in results.values() for _, at in r["received"]), default=0)
     end = max(end, job["stop_ns"] or 0)
@@ -188,6 +215,15 @@ def run_kpis(
 
     if scn.collective == "converge":
         kpi["convergence_s"] = convergence_s(results, scn, rate)
+    elif run.get("did_not_finish"):
+        end = job["deadline_ns"]
+        kpi |= unfinished(
+            job["transfers"],
+            results,
+            (end - start) / 1e9,
+            roofline_s(scn, rate),
+            scn.compute_ms / 1000,
+        )
     else:
         times = [t / 1e9 for t in iteration_times_ns(job["transfers"], results, start)]
         measured = times[scn.warmup :]
@@ -199,6 +235,10 @@ def run_kpis(
             "roofline_s": best,
             "jct_ratio": mean / (best + compute),  # compute on both sides, as the draft has it
             "comm_ratio": (mean - compute) / best,  # communication alone
+            # What the warm-up hides: a new QP starts with alpha at 1. No compute before the first.
+            "warmup_comm_ratios": [
+                (t - (compute if i else 0)) / best for i, t in enumerate(times[: scn.warmup])
+            ],
         }
         if scn.collective != "incast":
             algbw = scn.bytes * 8 / (mean - compute)
@@ -246,6 +286,9 @@ def run_kpis(
             totals.update({k: v for k, v in q.items() if isinstance(v, int)})
     names = ("tx_packets", "retx_packets", "naks_rx", "rto_events", "cnps_sent", "cnps_rx")
     kpi["agents"] = {k: totals[k] for k in (*names, "ooo_drops", "dup_drops")}
+    # The switches also drop ARP: it is not ECN-capable, so RED discards what it would mark.
+    # In a run cut off by the time limit this includes what was still in a queue, about 0.02%.
+    kpi["lost_data"] = totals["tx_packets"] - totals["rx_packets"]
     kpi["ce_seen"] = totals["ce_seen"]
     kpi["ooo_per_s"] = totals["ooo_drops"] / ((end - start) / 1e9)
     kpi["ce_to_rate_cut_median_ns"] = ce_to_rate_cut_ns(results)

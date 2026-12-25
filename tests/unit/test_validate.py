@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from afb.orchestrate.validate import validate
+from afb.orchestrate.validate import did_not_finish, validate
 
 
 def port(drops=0):
@@ -129,6 +129,48 @@ def test_a_probed_run_is_rejected_when_the_other_leaf_sent_data_too(run, tmp_pat
 def test_drops_in_a_switch_data_queue_are_a_result_not_a_fault(run, tmp_path):
     after(["queues", "leaf0", "eth5", "data", "drops"], 500)(*run)
     assert verdict(run, tmp_path) == (True, [])
+
+
+LATE = "timed out: 204 sends and 208 receives open"
+
+
+def collapsed(cc_profile="nocc", drops=3041196, error=LATE, lag=900_000):
+    def change(record, ranks):
+        record["scenario"] = {"cc_profile": cc_profile}
+        record["counters_after"]["queues"]["leaf0"]["eth5"]["data"]["drops"] = drops
+        ranks[0]["errors"].append(error)
+        ranks[0]["max_loop_lag_ns"] = lag
+
+    return change
+
+
+def unfinished(run, tmp_path, change):
+    change(*run)
+    valid, reasons = verdict(run, tmp_path)
+    assert not valid  # it has no completion time, so it never enters a mean
+    return did_not_finish(run[0], reasons)
+
+
+def test_senders_without_congestion_control_that_only_ran_out_of_time_are_a_result(run, tmp_path):
+    assert unfinished(run, tmp_path, collapsed())
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        collapsed(cc_profile="tuned"),  # DCQCN has to finish
+        collapsed(drops=0),  # nothing was lost, so something hung
+        collapsed(error="OSError: Address already in use"),
+        collapsed(lag=7_600_000),
+    ],
+)
+def test_any_other_run_without_an_end_is_a_fault(run, tmp_path, change):
+    assert not unfinished(run, tmp_path, change)
+
+
+def test_a_valid_run_did_finish(run, tmp_path):
+    run[0]["scenario"] = {"cc_profile": "nocc"}
+    assert not did_not_finish(run[0], verdict(run, tmp_path)[1])
 
 
 def test_a_rank_that_wrote_nothing_but_errors_is_reported_once(run, tmp_path):

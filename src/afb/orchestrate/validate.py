@@ -58,6 +58,23 @@ def validate(folder: Path) -> Verdict:
     return Verdict(not reasons, reasons)
 
 
+def did_not_finish(run: dict[str, Any], reasons: list[str]) -> bool:
+    """Every other gate passed, but the senders were still resending when the time limit came.
+
+    Without congestion control that is a result: the incast collapsed. Such a run has no completion
+    time and enters no mean. With any other profile, or without drops, a hung run is a fault.
+    """
+    if run["scenario"]["cc_profile"] != "nocc" or not reasons:
+        return False
+    before, after = run["counters_before"]["queues"], run["counters_after"]["queues"]
+    dropped = any(
+        ports[dev]["data"]["drops"] > before[node][dev]["data"]["drops"]
+        for node, ports in after.items()
+        for dev in ports
+    )
+    return dropped and all(": timed out: " in reason for reason in reasons)
+
+
 def stray_uplinks(run: dict[str, Any], ranks: dict[int, dict[str, Any]]) -> list[str]:
     """Uplinks whose data bytes are not what the probe map says, so probes and data differ."""
     fabric = load_fabric()
