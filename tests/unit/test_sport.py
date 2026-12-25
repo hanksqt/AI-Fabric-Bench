@@ -5,7 +5,7 @@ from collections import Counter
 import pytest
 
 from afb.lab.gen import load_fabric
-from afb.lab.probe import candidates, choose_sports
+from afb.lab.probe import candidates, choose_sports, spray_sports
 
 FABRIC = load_fabric()
 RING = [(1, 2, 0), (3, 4, 0), (5, 6, 0), (7, 0, 0)]  # the plain ring's flows over the spines
@@ -86,3 +86,26 @@ def test_an_unknown_mode_is_refused():
     ports = candidates("guess", RING, 1)
     with pytest.raises(ValueError, match="guess"):
         choose_sports("guess", ports, fake_probe(ports), FABRIC)
+
+
+def test_spraying_gets_one_port_per_spine_and_one_where_there_is_no_choice():
+    ports = candidates("spray", RING + LOCAL, 3)
+    probe_map = fake_probe(ports)
+    chosen = spray_sports(ports, probe_map)
+    for src, dst, q in RING:
+        pool = chosen[src, dst, q]
+        assert [probe_map[src, dst, port] for port in pool] == [
+            "spine1",
+            "spine2",
+            "spine3",
+            "spine4",
+        ]
+        assert set(pool) <= set(ports[src, dst, q])
+    for qp in LOCAL:
+        assert chosen[qp] == ports[qp][:1]
+
+
+def test_spraying_refuses_a_qp_that_misses_a_spine():
+    ports = candidates("spray", RING, 3)
+    with pytest.raises(RuntimeError, match="only reaches spine1, spine2, spine3"):
+        spray_sports(ports, fake_probe(ports, lambda port: port % 3 + 1))

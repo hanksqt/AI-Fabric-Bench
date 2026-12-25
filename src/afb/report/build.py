@@ -508,6 +508,51 @@ def congestion(runs: Runs, fabric: Fabric) -> list[str]:
     ]
 
 
+def spraying(runs: Runs, fabric: Fabric) -> list[str]:
+    sprayed = list(load_suite()["spraying"])
+    receiver = {
+        "ecmp-aware": "ordered, one path per flow",
+        "spray-gbn": "ordered (Go-Back-N)",
+        "spray-rud": "unordered",
+    }
+    columns = (
+        Column("Scenario", None, lambda n: n),
+        Column("Receiver", None, lambda n: receiver[n]),
+        Column("JCT ratio", EMULATED, lambda n: f"{fmean(ratios(runs[n])):.3f}"),
+        Column("Uplink MMR", REAL, lambda n: f"{fmean(used_uplinks(runs[n], 'mmr')):.3f}"),
+        Column(
+            "Out of order, packets/s",
+            EMULATED,
+            lambda n: f"{mean(runs[n], lambda k: k['ooo_per_s']):.0f}",
+        ),
+        Column(
+            "NAKs", EMULATED, lambda n: f"{mean(runs[n], lambda k: k['agents']['naks_rx']):.0f}"
+        ),
+        Column(
+            "Resent",
+            EMULATED,
+            lambda n: f"{mean(runs[n], lambda k: k['agents']['retx_packets']):.0f}",
+        ),
+        Column("Data lost", EMULATED, lambda n: f"{mean(runs[n], lambda k: k['lost_data']):.0f}"),
+    )
+    return [
+        "## Packet spraying",
+        "",
+        "The same ring, but every packet takes the next spine, so the uplinks fill evenly whatever "
+        "the hash does. Packets then overtake each other. RoCEv2 reads that as loss, so its "
+        "receiver throws away everything behind the gap. `spray-rud` keeps those packets and asks "
+        "only for one that is still missing after 5 ms. That receiver is inspired by Ultra "
+        "Ethernet. It is not RoCEv2, and it is not UET either.",
+        "",
+        *ratio_table(sprayed, runs, fabric),
+        *flagged(sprayed, runs, fabric),
+        "All paths here are equally long, so packets only change places when one queue is longer "
+        "than another. A packet counts as out of order if one sent before it is still missing.",
+        "",
+        *table(columns, ["ecmp-aware", *sprayed]),
+    ]
+
+
 def simulator(runs: Runs) -> list[str]:
     by_id = {r["run_id"]: r for group in runs.values() for r in group}
     crossed = [n for n in runs if n.startswith("sim-xval-")]
@@ -699,6 +744,8 @@ def headline(runs: Runs) -> list[str]:
         ("Same, all four flows hashed onto one spine", r("ecmp-worst"), lost("ecmp-worst")),
         ("Same, 16 queue pairs per flow", r("ecmp-random-q16"), lost("ecmp-random-q16")),
         ("Same, source ports picked by path", r("ecmp-aware"), lost("ecmp-aware")),
+        ("Same, sprayed, ordered receiver", r("spray-gbn"), lost("spray-gbn")),
+        ("Same, sprayed, unordered receiver", r("spray-rud"), lost("spray-rud")),
         ("Incast 4:1, no congestion control", r("incast4-nocc"), lost("incast4-nocc")),
         ("Incast 4:1, DCQCN that marks late", r("incast4-late"), lost("incast4-late")),
         ("Incast 4:1, DCQCN as published", r("incast4-paper"), lost("incast4-paper")),
@@ -745,6 +792,7 @@ def build() -> str:
         *baseline(runs, fabric),
         *ecmp(runs, fabric),
         *congestion(runs, fabric),
+        *spraying(runs, fabric),
         *simulator(runs),
         *rejected(),
         *ranks(fabric),

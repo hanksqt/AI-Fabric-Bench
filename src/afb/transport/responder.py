@@ -64,23 +64,27 @@ class Responder:
                 self.cnp_times.append(now_ns)
                 out.append(self._control(Headers(Bth(bth.CNP, self.peer_qpn, 0, becn=True))))
 
+        return out + self._accept(headers, payload_len, now_ns)
+
+    def _accept(self, headers: Headers, payload_len: int, now_ns: int) -> list[OutPacket]:
         psn = headers.bth.psn
         if psn == self.expected_psn:
-            self.expected_psn += 1
-            self._received += payload_len
-            if headers.bth.opcode in (bth.WRITE_LAST_IMM, bth.WRITE_ONLY):
-                self._complete(headers.imm, now_ns)
-            if headers.bth.ack_req:
-                out.append(self._reply(bth.SYNDROME_ACK, psn))
-        elif psn > self.expected_psn:
-            c["ooo_drops"] += 1
-            if self._nak_sent_for != self.expected_psn:
-                self._nak_sent_for = self.expected_psn
-                out.append(self._reply(bth.SYNDROME_NAK, self.expected_psn))
-        else:
-            c["dup_drops"] += 1
-            out.append(self._reply(bth.SYNDROME_ACK, self.expected_psn - 1))
-        return out
+            self._deliver(headers, payload_len, now_ns)
+            return [self._reply(bth.SYNDROME_ACK, psn)] if headers.bth.ack_req else []
+        if psn > self.expected_psn:
+            self._counters["ooo_drops"] += 1
+            if self._nak_sent_for == self.expected_psn:
+                return []
+            self._nak_sent_for = self.expected_psn
+            return [self._reply(bth.SYNDROME_NAK, self.expected_psn)]
+        self._counters["dup_drops"] += 1
+        return [self._reply(bth.SYNDROME_ACK, self.expected_psn - 1)]
+
+    def _deliver(self, headers: Headers, payload_len: int, now_ns: int) -> None:
+        self.expected_psn += 1
+        self._received += payload_len
+        if headers.bth.opcode in (bth.WRITE_LAST_IMM, bth.WRITE_ONLY):
+            self._complete(headers.imm, now_ns)
 
     def _complete(self, imm: int | None, now_ns: int) -> None:
         self._counters["msn"] += 1
@@ -104,6 +108,13 @@ class Responder:
 
     def _control(self, headers: Headers) -> OutPacket:
         return OutPacket(headers, 0, control=True)
+
+    def poll_timers(self, now_ns: int) -> list[OutPacket]:
+        """Go-Back-N answers packets and never acts on its own."""
+        return []
+
+    def next_wakeup_ns(self) -> int | None:
+        return None
 
     def completions(self) -> list[Completion]:
         """Messages completed since the last call."""

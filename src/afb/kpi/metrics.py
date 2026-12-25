@@ -162,21 +162,25 @@ def queue_samples(folder: Path, from_ns: int, to_ns: int) -> dict[str, list[int]
     return samples
 
 
-def qp_spines(run: Mapping[str, Any]) -> dict[Qp, str]:
-    """{(src, dst, q): spine} for every QP that crosses one, from the probes of this very run."""
+def qp_spines(run: Mapping[str, Any]) -> dict[Qp, tuple[str, ...]]:
+    """The spines every crossing QP uses, one or with spraying four, from this run's probes."""
     probed = {(src, dst, port): spine for src, dst, port, spine in run.get("probe_map", [])}
-    chosen = {(src, dst, q): (src, dst, port) for src, dst, q, port in run["sports"]}
-    return {qp: probed[key] for qp, key in chosen.items() if key in probed}
+    spines: dict[Qp, tuple[str, ...]] = {}
+    for src, dst, q, port in run["sports"]:
+        if (src, dst, port) in probed:
+            spines[src, dst, q] = (*spines.get((src, dst, q), ()), probed[src, dst, port])
+    return spines
 
 
 def uplink_plan(run: Mapping[str, Any], results: Results, fabric: Fabric) -> dict[Link, int]:
-    """{(leaf, spine): data bytes}: what every QP sent, put on the path its probe took."""
+    """{(leaf, spine): data bytes}: what every QP sent, put on the paths its probes took."""
     plan = dict.fromkeys(((k.leaf, k.spine) for k in fabric.fabric_links), 0)
-    spine_of = qp_spines(run)
+    spines = qp_spines(run)
     for result in results.values():
         for q in result.get("requesters", []):
-            if spine := spine_of.get((q["src"], q["dst"], q["q"])):
-                plan[fabric.gpus[q["src"]].leaf, spine] += q["tx_bytes"]
+            used = spines.get((q["src"], q["dst"], q["q"]), ())
+            for spine in used:  # packets take turns, so every path gets the same share
+                plan[fabric.gpus[q["src"]].leaf, spine] += q["tx_bytes"] // len(used)
     return plan
 
 
@@ -274,7 +278,10 @@ def run_kpis(
         loads = [grew(leaf.name, k.leaf_if, "bytes") for k in links]
         planned = [plan[leaf.name, k.spine] for k in links]
         mine = Counter(
-            spine for qp, spine in spines.items() if fabric.gpus[qp[0]].leaf == leaf.name
+            spine
+            for qp, used in spines.items()
+            if fabric.gpus[qp[0]].leaf == leaf.name
+            for spine in used
         )
         kpi["uplinks"][leaf.name] = {
             "bytes": loads,
@@ -293,12 +300,14 @@ def run_kpis(
         for q in (requester, responder):
             totals.update({k: v for k, v in q.items() if isinstance(v, int)})
     names = ("tx_packets", "retx_packets", "naks_rx", "rto_events", "cnps_sent", "cnps_rx")
-    kpi["agents"] = {k: totals[k] for k in (*names, "ooo_drops", "dup_drops")}
+    kpi["agents"] = {k: totals[k] for k in (*names, "ooo_drops", "ooo_packets", "dup_drops")}
     # The switches also drop ARP: it is not ECN-capable, so RED discards what it would mark.
     # In a run cut off by the time limit this includes what was still in a queue, about 0.02%.
     kpi["lost_data"] = totals["tx_packets"] - totals["rx_packets"]
     kpi["ce_seen"] = totals["ce_seen"]
-    kpi["ooo_per_s"] = totals["ooo_drops"] / ((end - start) / 1e9)
+    # Packets that overtook a missing one. Go-Back-N drops them, unordered delivery keeps them.
+    early = totals["ooo_drops"] + totals["ooo_packets"]
+    kpi["ooo_per_s"] = early / ((end - start) / 1e9)
     kpi["ce_to_rate_cut_median_ns"] = ce_to_rate_cut_ns(results)
 
     delays: Counter[str] = Counter()

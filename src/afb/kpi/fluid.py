@@ -60,8 +60,8 @@ def step_flows(scn: Scenario) -> list[Qp]:
     return [(a, b, q) for a, b in pairs for q in range(scn.qps_per_flow)]
 
 
-def predict_ratio(scn: Scenario, spines: Mapping[Qp, str], fabric: Fabric) -> float:
-    """Step time over the time the NICs alone would need, given the spine of every subflow."""
+def predict_ratio(scn: Scenario, spines: Mapping[Qp, tuple[str, ...]], fabric: Fabric) -> float:
+    """Step time over the time the NICs alone would need, given the spines of every subflow."""
     caps: dict[Link, float] = {}
     flows: list[Flow] = []
     nics: list[Flow] = []  # the same flows in a fabric without inner bottlenecks
@@ -73,16 +73,18 @@ def predict_ratio(scn: Scenario, spines: Mapping[Qp, str], fabric: Fabric) -> fl
         else:
             ends = (("tx", src), ("rx", dst))
             caps |= dict.fromkeys(ends, 1.0)
-        inner: tuple[Link, ...] = ()
-        if kind == "spine":
-            spine = spines[src, dst, q]
+        nics.append((1.0, ends))
+        if kind != "spine":
+            flows.append((1.0, ends))
+            continue
+        used = spines[src, dst, q]
+        for spine in used:  # a sprayed subflow is one equal part per spine
             inner = (
                 ("up", fabric.gpus[src].leaf, spine),
                 ("down", spine, fabric.gpus[dst].leaf),
             )
             caps |= dict.fromkeys(inner, 1.0 / scn.oversub)
-        flows.append((1.0, ends + inner))
-        nics.append((1.0, ends))
+            flows.append((1.0 / len(used), ends + inner))
     return finish_time(flows, caps) / finish_time(nics, caps)
 
 
@@ -93,19 +95,22 @@ def expected_ratio(scn: Scenario, fabric: Fabric) -> tuple[float, str]:
     """What the model expects before anybody knows the paths, and how that was worked out."""
     crossing = [qp for qp in step_flows(scn) if fabric.path(*qp[:2]) == "spine"]
     names = [s.name for s in fabric.spines]
+    if scn.sport_mode == "spray":
+        return predict_ratio(scn, dict.fromkeys(crossing, tuple(names)), fabric), "exact"
     if scn.sport_mode != "random" or not crossing:
         turn: Counter[str] = Counter()  # aware: every leaf deals its flows out one by one
         spines = {}
         for qp in crossing:
             leaf = fabric.gpus[qp[0]].leaf
-            spines[qp] = names[turn[leaf] % len(names) if scn.sport_mode == "aware" else 0]
+            spines[qp] = (names[turn[leaf] % len(names) if scn.sport_mode == "aware" else 0],)
             turn[leaf] += 1
         return predict_ratio(scn, spines, fabric), "exact"
+    paths = [(name,) for name in names]
     if len(names) ** len(crossing) <= DRAWS:
-        draws, source = list(product(names, repeat=len(crossing))), "exact, all outcomes"
+        draws, source = list(product(paths, repeat=len(crossing))), "exact, all outcomes"
     else:
         rng = random.Random(0)
-        draws = [tuple(rng.choices(names, k=len(crossing))) for _ in range(DRAWS)]
+        draws = [tuple(rng.choices(paths, k=len(crossing))) for _ in range(DRAWS)]
         source = f"Monte Carlo, {DRAWS} draws"
     ratios = [predict_ratio(scn, dict(zip(crossing, d, strict=True)), fabric) for d in draws]
     return fmean(ratios), source

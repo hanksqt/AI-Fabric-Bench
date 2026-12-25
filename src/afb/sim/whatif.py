@@ -144,7 +144,7 @@ def replay(name: str, seed: int, fabric: Fabric) -> Record:
         fabric,
         replace(scn, duration_ms=round(limit_s * 1000)),
         rate,
-        qp_spines(run),
+        {qp: used[0] for qp, used in qp_spines(run).items()},  # the simulator cannot spray
         latency_ps(),
         seed,
         paused,

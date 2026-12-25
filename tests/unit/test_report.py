@@ -51,6 +51,7 @@ def lab_kpi(scn, rng):
         "delay_us": {"p50": 900, "p99": 4000},
         "delay_cdf_us": sorted(rng.random() * 80_000 for _ in range(101)),
         "ce_to_rate_cut_median_ns": 200_000,
+        "ooo_per_s": 120.0,
     }
 
 
@@ -150,7 +151,7 @@ def test_the_report_is_complete_labelled_and_the_same_every_time(runs):
 
 def test_the_check_does_not_call_a_run_without_an_end_valid(runs):
     ok, detail = complete()
-    assert ok and "252/252" in detail and "6 of them did not finish" in detail
+    assert ok and "262/262" in detail and "6 of them did not finish" in detail
 
 
 def test_a_scenario_that_only_counts_marks_has_no_ratio_in_the_report(runs):

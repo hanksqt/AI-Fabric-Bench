@@ -41,6 +41,9 @@ congestion:
   sweep-kmin-5000000: [1, 2, 3]
   converge-paper: [1, 2, 3]
   converge-tuned: [1, 2, 3]
+spraying:
+  spray-gbn: [1, 2, 3, 4, 5]
+  spray-rud: [1, 2, 3, 4, 5]
 simulator:
   sim-xval-ecmp-random-q1: [1, 2, 3, 4, 5]
   sim-xval-incast4-nocc: [1, 2, 3]

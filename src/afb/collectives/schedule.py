@@ -10,9 +10,11 @@ from afb.dcqcn.profiles import PROFILES
 COLLECTIVES = ("ring_allreduce", "alltoall", "incast", "converge")
 RANKS = 8  # every GPU of the fabric takes part in a ring or an AllToAll
 CC_PROFILES = ("nocc", "nocc-deep", *PROFILES)
-SPORT_MODES = ("random", "aware", "worst")
+SPORT_MODES = ("random", "aware", "worst", "spray")
+TRANSPORTS = ("gbn", "rud")  # Go-Back-N as RoCEv2 has it, or unordered delivery (Phase 11)
 # QP indexes of single control packets, which are never acknowledged
 ADMISSION_QP = 253  # RTS and grants
+RESEND_QP = 254  # unordered delivery asks for one PSN
 CONTROL_QP = 255  # incast tokens
 MS = 1_000_000
 
@@ -60,6 +62,7 @@ class Scenario:
     join_ms: int = 0
     duration_ms: int = 0
     sport_mode: str = "random"
+    transport: str = "gbn"
     oversub: float = 1.0
     seeds: tuple[int, ...] = (1,)
 
@@ -71,6 +74,7 @@ class Scenario:
         need(self.collective in COLLECTIVES, "collective")
         need(self.cc_profile in CC_PROFILES, "cc_profile")
         need(self.sport_mode in SPORT_MODES, "sport_mode")
+        need(self.transport in TRANSPORTS, "transport")
         need(self.order in ("rail", "flat"), "order")
         need(1 <= self.qps_per_flow <= 16, "qps_per_flow")
         need(self.iterations >= 1, "iterations")

@@ -8,10 +8,11 @@ import socket
 import struct
 import time
 from collections import defaultdict, deque
+from itertools import cycle
 from typing import Any
 
 from afb.agent.sockets import TOS_CONTROL, qp_socket, rx_socket
-from afb.collectives.schedule import ADMISSION_QP, CONTROL_QP, Transfer
+from afb.collectives.schedule import ADMISSION_QP, CONTROL_QP, RESEND_QP, Transfer
 from afb.dcqcn.admission import GRANT, RTS, Admission
 from afb.dcqcn.np import DcqcnNp
 from afb.dcqcn.profiles import Profile
@@ -19,6 +20,7 @@ from afb.dcqcn.rp import DcqcnRp
 from afb.transport import OutPacket
 from afb.transport.requester import MAX_LAG_FRAMES, RateControl, Requester
 from afb.transport.responder import Responder
+from afb.transport.rud import RudRequester, RudResponder
 from afb.wire import bth
 from afb.wire.bth import ICRC, OUTER, PAYLOAD, ROCE_PORT, Bth, Headers, Reth, WireError
 from afb.wire.icrc import seal, verify
@@ -56,17 +58,24 @@ class LineRate:
 
 
 class _SendQp:
-    def __init__(self, spec: dict[str, Any], rto_ns: int, dcqcn: Profile | None) -> None:
+    def __init__(
+        self, spec: dict[str, Any], rto_ns: int, dcqcn: Profile | None, unordered: bool
+    ) -> None:
         self.spec = spec
         self.src_ip: str = spec["src_ip"]
-        self.sport: int = spec["sport"]
         self.dst = (spec["dst_ip"], ROCE_PORT)
-        self.sock = qp_socket(self.src_ip, self.sport)
-        self.sock.setblocking(False)
+        # One socket, or with spraying one per path; packet i leaves on socket i mod 4.
+        ports = spec.get("spray") or [spec["sport"]]
+        socks = [(qp_socket(self.src_ip, port), port) for port in ports]
+        for sock, _ in socks:
+            sock.setblocking(False)
+        self.socks = cycle(socks)
         line = spec["line_bps"]
         self.rate: RateControl = DcqcnRp(dcqcn, line) if dcqcn else LineRate(line)
-        self.req = Requester(spec["qpn"], spec["peer_qpn"], line, self.rate, rto_ns)
-        self.blocked: bytes | None = None  # a packet the socket had no room for
+        kind = RudRequester if unordered else Requester
+        self.req = kind(spec["qpn"], spec["peer_qpn"], line, self.rate, rto_ns)
+        # a packet its socket had no room for
+        self.blocked: tuple[socket.socket, bytes] | None = None
         self.rate_samples: list[tuple[int, int]] = []  # (10 ms slot, bit/s), changes only
 
     def sample_rate(self, slot: int, now: int) -> None:
@@ -105,10 +114,17 @@ class Port:
 
 
 class _RecvQp:
-    def __init__(self, spec: dict[str, Any], control: socket.socket, dcqcn: Profile | None) -> None:
+    def __init__(
+        self,
+        spec: dict[str, Any],
+        control: socket.socket,
+        dcqcn: Profile | None,
+        unordered: bool,
+    ) -> None:
         self.spec = spec
         notifier = DcqcnNp(dcqcn.cnp_interval_ns) if dcqcn else None
-        self.resp = Responder(spec["peer_qpn"], spec["qpn"], notifier)
+        kind = RudResponder if unordered else Responder
+        self.resp = kind(spec["peer_qpn"], spec["qpn"], notifier)
         self.control = control
         self.local_ip: str = spec["dst_ip"]
         self.peer_ip: str = spec["src_ip"]
@@ -150,16 +166,19 @@ class Agent:
             for q in mine
         }
         dcqcn = Profile(**job["dcqcn"]) if job["dcqcn"] else None
+        unordered = job.get("transport") == "rud"
         out = [q for q in mine if q["src"] == rank]
         back = [q for q in mine if q["dst"] == rank]
         self.send = {
-            q["qpn"]: _SendQp(q, job["rto_ns"], dcqcn) for q in out if q["q"] != CONTROL_QP
+            q["qpn"]: _SendQp(q, job["rto_ns"], dcqcn, unordered)
+            for q in out
+            if q["q"] != CONTROL_QP
         }
         self.ports = {qp.src_ip: Port(qp.req.line_bps) for qp in self.send.values()}
         for qp in self.send.values():
             self.ports[qp.src_ip].turns.append(qp)
         self.recv = {
-            q["peer_qpn"]: _RecvQp(q, self.controls[q["dst_ip"]], dcqcn)
+            q["peer_qpn"]: _RecvQp(q, self.controls[q["dst_ip"]], dcqcn, unordered)
             for q in back
             if q["q"] != CONTROL_QP
         }
@@ -257,6 +276,8 @@ class Agent:
             elif headers.bth.opcode == bth.WRITE_ONLY_IMM:
                 if headers.bth.dest_qp & 0xFF == ADMISSION_QP:
                     self._on_admission(headers)
+                elif headers.bth.dest_qp & 0xFF == RESEND_QP:
+                    self._on_resend_request(headers)
                 else:
                     self._on_token(headers, now)
             else:
@@ -327,6 +348,14 @@ class Agent:
         body = Headers(head, Reth(kind, 0, 0), q << 24 | value).pack()
         self._put_control(self.controls[src_ip], src_ip, dst_ip, body)
 
+    def _on_resend_request(self, headers: Headers) -> None:
+        peer, imm = headers.bth.dest_qp >> 8 & 0xF, headers.imm or 0
+        qp = self.send_to.get((peer, imm >> 24))
+        if qp is None or not isinstance(qp.req, RudRequester):
+            self.malformed += 1
+            return
+        qp.req.on_resend(imm & 0xFFFFFF)
+
     def _on_token(self, headers: Headers, now: int) -> None:
         qp = self.token_in.get(headers.bth.dest_qp)
         if qp is None or not qp.expected:
@@ -365,7 +394,7 @@ class Agent:
         """Send what is due on one port, a packet from each QP in turn."""
         for qp in port.turns:
             if qp.blocked is not None:
-                self._put(qp, qp.blocked)
+                self._put(qp, *qp.blocked)
         for _ in range(TX_BATCH):
             turn = port.next(now := time.monotonic_ns())
             if turn is None:
@@ -374,13 +403,14 @@ class Agent:
             stamp = _TS.pack(now)[: packet.payload_len]
             rest = ZEROS[: packet.payload_len - len(stamp)]
             body = packet.headers.pack() + stamp + rest
-            self._put(qp, seal(qp.src_ip, qp.dst[0], qp.sport, body))
+            sock, sport = next(qp.socks)
+            self._put(qp, sock, seal(qp.src_ip, qp.dst[0], sport, body))
 
-    def _put(self, qp: _SendQp, data: bytes) -> None:
+    def _put(self, qp: _SendQp, sock: socket.socket, data: bytes) -> None:
         try:
-            qp.sock.sendto(data, qp.dst)
+            sock.sendto(data, qp.dst)
         except BlockingIOError:
-            qp.blocked = data
+            qp.blocked = sock, data
         else:
             qp.blocked = None
 
@@ -435,6 +465,9 @@ class Agent:
                     last_timers = now
                     for qp in self.send.values():
                         qp.req.poll_timers(now)
+                    for peer in self.recv.values():
+                        for request in peer.resp.poll_timers(now):
+                            self._send_control(peer, request)
                 for port in self.ports.values():
                     self._transmit(port)
                     for qp in port.turns:
@@ -449,6 +482,9 @@ class Agent:
                 wake = min(wake, due)
             if self.starts:
                 wake = min(wake, self.starts[0][0])
+            for peer in self.recv.values():
+                if (at := peer.resp.next_wakeup_ns()) is not None:
+                    wake = min(wake, max(at, last_timers + TIMER_CHECK_NS))
             now = time.monotonic_ns()
             if busy or wake < now + COALESCE_NS:
                 time.sleep(COALESCE_NS / 1e9)

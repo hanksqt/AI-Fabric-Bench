@@ -1,0 +1,11 @@
+# Every packet takes the next spine, and the receiver is a RoCEv2 one that wants them in order.
+collective: ring_allreduce
+order: flat
+bytes: 4194304
+qps_per_flow: 1
+warmup: 5
+iterations: 25
+cc_profile: nocc-deep
+sport_mode: spray
+transport: gbn
+seeds: [1, 2, 3, 4, 5]

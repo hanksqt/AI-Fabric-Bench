@@ -61,6 +61,20 @@ def candidates(mode: str, qps: Sequence[Qp], seed: int) -> dict[Qp, list[int]]:
     return draw(qps, 1 if mode == "random" else CANDIDATES, seed)
 
 
+def spray_sports(ports: Mapping[Qp, Sequence[int]], probe_map: ProbeMap) -> dict[Qp, list[int]]:
+    """One source port per spine for every QP, or the first drawn if it crosses no spine."""
+    chosen = {}
+    for qp, drawn in ports.items():
+        found: dict[str, int] = {}
+        for port in drawn:
+            if spine := probe_map.get((qp[0], qp[1], port)):
+                found.setdefault(spine, port)
+        if found and len(found) < UPLINKS:
+            raise RuntimeError(f"QP {qp} only reaches {', '.join(sorted(found))}")
+        chosen[qp] = [found[k] for k in sorted(found)] or [drawn[0]]
+    return chosen
+
+
 def choose_sports(
     mode: str, ports: Mapping[Qp, Sequence[int]], probe_map: ProbeMap, fabric: Fabric
 ) -> dict[Qp, int]:

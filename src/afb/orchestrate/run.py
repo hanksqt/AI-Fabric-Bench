@@ -29,7 +29,7 @@ from afb.lab.calibrate import current_rate, finish, owner, start_module
 from afb.lab.checks_bgp import kernel_multipath_width
 from afb.lab.frrjson import container_name, output, require_nodes
 from afb.lab.gen import Fabric, load_fabric
-from afb.lab.probe import candidates, choose_sports, probe
+from afb.lab.probe import candidates, choose_sports, probe, spray_sports
 from afb.orchestrate.validate import did_not_finish, load_run, validate
 
 START_DELAY_S = 2.0
@@ -104,6 +104,7 @@ def make_job(
     duration_ms: int = 0,
     rto_ns: int | None = None,
     admission: bool = False,
+    transport: str = "gbn",
 ) -> dict[str, Any]:
     """Everything the agents need. limit_s is how long after the start a hung run gives up.
 
@@ -120,6 +121,7 @@ def make_job(
         "rto_ns": rto_ns or scale_time(RTO_REFERENCE_NS, rate_bps),
         "dcqcn": asdict(dcqcn) if dcqcn else None,  # already scaled to this rate
         "admission": admission,
+        "transport": transport,
         "qps": qps,
         "transfers": [asdict(t) for t in transfers],
         "host_uid": os.getuid(),
@@ -287,14 +289,21 @@ def run_once(scn: Scenario, seed: int, prefix: str = "") -> Path:
             for port in drawn
         ],
     )
-    sports = choose_sports(scn.sport_mode, ports, probe_map, fabric)
+    if scn.sport_mode == "spray":
+        sports = spray_sports(ports, probe_map)
+    else:
+        one = choose_sports(scn.sport_mode, ports, probe_map, fabric)
+        sports = {qp: [port] for qp, port in one.items()}
     qps = qp_table(
         fabric,
         transfers,
         rate,
-        lambda src, dst, q: sports.get((src, dst, q), CONTROL_SPORT),
+        lambda src, dst, q: sports.get((src, dst, q), [CONTROL_SPORT])[0],
         nvlink,
     )
+    for qp in qps:
+        if len(pool := sports.get((qp["src"], qp["dst"], qp["q"]), ())) > 1:
+            qp["spray"] = pool
     profile = PROFILES.get(scn.cc_profile)
     iteration_s = roofline_s(scn, rate) + scn.compute_ms / 1000
     before = snapshot(fabric)
@@ -309,6 +318,7 @@ def run_once(scn: Scenario, seed: int, prefix: str = "") -> Path:
         duration_ms=scn.duration_ms,
         rto_ns=rto_ns(scn, rate),
         admission=scn.cc_profile == "admission",
+        transport=scn.transport,
     )
     folder: Path = RUNS / job["run_id"]
     folder.mkdir(parents=True)
@@ -327,7 +337,7 @@ def run_once(scn: Scenario, seed: int, prefix: str = "") -> Path:
         "machine": json.loads((RUNS / "machine.json").read_text()),
         "calibration": calibration(),
         "images": (ROOT / "images/images.lock").read_text().splitlines(),
-        "sports": [[*qp, port] for qp, port in sports.items()],
+        "sports": [[*qp, port] for qp, pool in sports.items() for port in pool],
         "probe_map": [[*key, spine] for key, spine in probe_map.items()],
         "counters_before": before,
         "counters_after": snapshot(fabric),

@@ -27,7 +27,8 @@ def ratio(assignment, qps=1):
         qps_per_flow=qps,
     )
     cross = [(a, b, q) for a, b in ((1, 2), (3, 4), (5, 6), (7, 0)) for q in range(qps)]
-    return predict_ratio(scn, dict(zip(cross, assignment, strict=True)), FABRIC)
+    paths = [spine if isinstance(spine, tuple) else (spine,) for spine in assignment]
+    return predict_ratio(scn, dict(zip(cross, paths, strict=True)), FABRIC)
 
 
 @pytest.mark.parametrize(
@@ -37,6 +38,12 @@ def ratio(assignment, qps=1):
 )
 def test_flows_that_share_an_uplink_share_its_rate(spines, want):
     assert ratio([f"spine{s}" for s in spines]) == pytest.approx(want)
+
+
+def test_spraying_every_flow_over_all_spines_costs_nothing():
+    assert ratio([SPINES] * 4) == pytest.approx(1.0)
+    # One flow pinned to spine1 leaves 1/4 of three others there: 1.75 units on one uplink.
+    assert ratio([("spine1",), SPINES, SPINES, SPINES]) == pytest.approx(1.75)
 
 
 def test_the_mean_over_all_256_assignments_is_exactly_2_125():
@@ -80,7 +87,7 @@ def balanced():
         for dst in range(8):
             if src != dst and FABRIC.path(src, dst) == "spine":
                 leaf = FABRIC.gpus[src].leaf
-                spines[src, dst, 0] = SPINES[n[leaf] % 4]
+                spines[src, dst, 0] = (SPINES[n[leaf] % 4],)
                 n[leaf] += 1
     return spines
 
@@ -93,8 +100,8 @@ def test_balanced_all_to_all_still_fits_through_2_to_1_uplinks():
     assert predict_ratio(alltoall(1), balanced(), FABRIC) == pytest.approx(1.0, abs=1e-9)
     assert predict_ratio(alltoall(2), balanced(), FABRIC) == pytest.approx(1.0, abs=1e-9)
     crowded = balanced()
-    moved = next(k for k, spine in crowded.items() if spine == "spine2")
-    crowded[moved] = "spine1"
+    moved = next(k for k, spine in crowded.items() if spine == ("spine2",))
+    crowded[moved] = ("spine1",)
     assert predict_ratio(alltoall(2), crowded, FABRIC) == pytest.approx(4 / 3, abs=1e-9)
 
 
@@ -103,7 +110,7 @@ def test_random_all_to_all_matches_the_spec_monte_carlo():
     keys = list(balanced())
     for oversub, want, tolerance in ((1, 1.023, 0.01), (2, 1.80, 0.04)):
         runs = [
-            predict_ratio(alltoall(oversub), {k: rng.choice(SPINES) for k in keys}, FABRIC)
+            predict_ratio(alltoall(oversub), {k: (rng.choice(SPINES),) for k in keys}, FABRIC)
             for _ in range(300)
         ]
         assert sum(runs) / 300 == pytest.approx(want, abs=tolerance)

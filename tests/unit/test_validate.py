@@ -176,3 +176,16 @@ def test_a_valid_run_did_finish(run, tmp_path):
 def test_a_rank_that_wrote_nothing_but_errors_is_reported_once(run, tmp_path):
     run[1][2] = {"rank": 2, "errors": ["no result file: killed"]}
     assert verdict(run, tmp_path) == (False, ["rank 2: no result file: killed"])
+
+
+@pytest.mark.parametrize(
+    ("on_wire", "ok"),
+    [((250_000, 250_000, 1_250_000, 250_000), True), ((0, 0, 2_000_000, 0), False)],
+)
+def test_a_sprayed_qp_owes_every_spine_the_same_share(run, tmp_path, on_wire, ok):
+    probed(on_wire)(*run)
+    record, _ = run
+    ports = {50010: "spine1", 50011: "spine2", 50012: "spine3", 50013: "spine4"}
+    record["sports"] = [[1, 2, 0, port] for port in ports] + [[3, 4, 0, 50001]]
+    record["probe_map"] += [[1, 2, port, spine] for port, spine in ports.items()]
+    assert verdict(run, tmp_path).valid is ok
