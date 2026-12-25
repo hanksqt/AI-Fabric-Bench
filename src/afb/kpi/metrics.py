@@ -19,6 +19,7 @@ from afb.wire.bth import PAYLOAD
 BIN_NS = 100_000_000
 FAIR_WINDOW = 0.10
 FAIR_BINS = 3
+PERCENTILES = range(101)
 
 
 def convergence_ns(
@@ -77,6 +78,11 @@ def unfinished(
         "jct_ratio_above": mean / (best + compute),
         "comm_ratio_above": (mean - compute) / best,
     }
+
+
+def slowness(kpi: Mapping[str, Any], key: str = "jct_ratio") -> float:
+    """The ratio of a run, or what it was at least if the run did not finish."""
+    return float(kpi[key] if key in kpi else kpi[f"{key}_above"])
 
 
 def busbw_factor(collective: str, n: int) -> float:
@@ -142,9 +148,9 @@ def convergence_s(results: Results, scn: Scenario, rate_bps: int) -> float | Non
     return None if found is None else found / 1e9
 
 
-def queue_depths(folder: Path, from_ns: int, to_ns: int) -> dict[str, dict[str, float]]:
-    """p99 and peak data queue in bytes per switch port, from the 20 ms samples."""
-    depths: dict[str, list[int]] = defaultdict(list)
+def queue_samples(folder: Path, from_ns: int, to_ns: int) -> dict[str, list[int]]:
+    """{switch port: bytes in its data queue every 20 ms}."""
+    samples: dict[str, list[int]] = defaultdict(list)
     for path in sorted(folder.glob("queues-*.csv")):
         node = path.stem.removeprefix("queues-")
         with path.open() as lines:
@@ -152,8 +158,8 @@ def queue_depths(folder: Path, from_ns: int, to_ns: int) -> dict[str, dict[str, 
             for line in lines:
                 at, dev, name, backlog, _ = line.split(",", 4)
                 if name == "data" and from_ns <= int(at) <= to_ns:
-                    depths[f"{node} {dev}"].append(int(backlog))
-    return {port: {"p99": percentile(v, 99), "peak": max(v)} for port, v in depths.items()}
+                    samples[f"{node} {dev}"].append(int(backlog))
+    return samples
 
 
 def qp_spines(run: Mapping[str, Any]) -> dict[Qp, str]:
@@ -195,10 +201,12 @@ LABELS = {
     "drops": "[REAL]",
     "ecn_marks": "[REAL]",
     "queues": "[REAL]",
+    "busiest_queue": "[REAL]",
     "ce_seen": "[REAL]",
     "agents": "[EMULATED]",
     "ooo_per_s": "[EMULATED]",
     "delay_us": "[REAL] clock",
+    "delay_cdf_us": "[REAL] clock",
     "ce_to_rate_cut_median_ns": "[EMULATED]",
     "convergence_s": "[EMULATED]",
 }
@@ -297,5 +305,14 @@ def run_kpis(
     for r in results.values():
         delays.update(r["delay_bins_10us"])
     kpi["delay_us"] = {f"p{p}": histogram_percentile(delays, p, 10) for p in (50, 99)}
-    kpi["queues"] = queue_depths(folder, start, end)
+    kpi["delay_cdf_us"] = [histogram_percentile(delays, p, 10) for p in PERCENTILES]
+    samples = queue_samples(folder, start, end)
+    kpi["queues"] = {
+        port: {"p99": percentile(v, 99), "peak": max(v)} for port, v in samples.items()
+    }
+    busiest = max(samples, key=lambda port: sum(samples[port]))
+    kpi["busiest_queue"] = {
+        "port": busiest,
+        "cdf_bytes": [percentile(samples[busiest], p) for p in PERCENTILES],
+    }
     return kpi

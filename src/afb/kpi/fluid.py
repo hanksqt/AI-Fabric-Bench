@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import random
+from collections import Counter
 from collections.abc import Hashable, Mapping, Sequence
+from itertools import product
 from operator import itemgetter
+from statistics import fmean
 
 from afb.collectives.schedule import RANKS, Scenario, ring_order
 from afb.lab.gen import Fabric
@@ -80,3 +84,28 @@ def predict_ratio(scn: Scenario, spines: Mapping[Qp, str], fabric: Fabric) -> fl
         flows.append((1.0, ends + inner))
         nics.append((1.0, ends))
     return finish_time(flows, caps) / finish_time(nics, caps)
+
+
+DRAWS = 1000
+
+
+def expected_ratio(scn: Scenario, fabric: Fabric) -> tuple[float, str]:
+    """What the model expects before anybody knows the paths, and how that was worked out."""
+    crossing = [qp for qp in step_flows(scn) if fabric.path(*qp[:2]) == "spine"]
+    names = [s.name for s in fabric.spines]
+    if scn.sport_mode != "random" or not crossing:
+        turn: Counter[str] = Counter()  # aware: every leaf deals its flows out one by one
+        spines = {}
+        for qp in crossing:
+            leaf = fabric.gpus[qp[0]].leaf
+            spines[qp] = names[turn[leaf] % len(names) if scn.sport_mode == "aware" else 0]
+            turn[leaf] += 1
+        return predict_ratio(scn, spines, fabric), "exact"
+    if len(names) ** len(crossing) <= DRAWS:
+        draws, source = list(product(names, repeat=len(crossing))), "exact, all outcomes"
+    else:
+        rng = random.Random(0)
+        draws = [tuple(rng.choices(names, k=len(crossing))) for _ in range(DRAWS)]
+        source = f"Monte Carlo, {DRAWS} draws"
+    ratios = [predict_ratio(scn, dict(zip(crossing, d, strict=True)), fabric) for d in draws]
+    return fmean(ratios), source

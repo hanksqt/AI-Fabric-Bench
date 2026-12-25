@@ -91,6 +91,21 @@ def test_a_misspelled_scenario_field_is_refused(tmp_path, monkeypatch):
         run.load_scenario("x", load_fabric())
 
 
+def test_an_interrupted_run_stops_its_agents(job, monkeypatch):
+    fabric, work = job
+    stopped = []
+
+    def interrupt(*_):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(run, "start_module", agent_that("pass"))
+    monkeypatch.setattr(run, "_read_result", interrupt)
+    monkeypatch.setattr(run, "stop_agent", lambda node, run_id: stopped.append((node, run_id)))
+    with pytest.raises(KeyboardInterrupt):
+        run.execute(fabric, work)
+    assert stopped == [("gpu00", "job"), ("gpu10", "job")]
+
+
 @pytest.fixture
 def stored(tmp_path, monkeypatch):
     """A runs/ folder and a way to put a finished run into it."""

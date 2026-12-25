@@ -11,6 +11,7 @@ from afb import ROOT
 from afb.checks.p1 import fabric
 from afb.checks.p3 import pytest_passes
 from afb.checks.report import Check
+from afb.kpi.metrics import slowness
 from afb.sim import whatif
 
 FLAGS = "-std=c11 -O2 -Wall -Wextra -Werror"
@@ -28,11 +29,6 @@ def pairs(name: str) -> list[Pair]:
     runs = whatif.lab(name)
     replays = whatif.run_sim(f"sim-xval-{name}", fabric())
     return [(r["kpi"], runs[s]["kpi"]) for s, r in replays.items()]
-
-
-def slowness(k: Kpis) -> float:
-    """The JCT ratio, or what it is at least when the run did not finish."""
-    return k["jct_ratio"] if "jct_ratio" in k else k["jct_ratio_above"]
 
 
 def build() -> tuple[bool, str]:

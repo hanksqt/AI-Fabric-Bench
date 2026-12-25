@@ -2,11 +2,12 @@
 
 import itertools
 import random
+from dataclasses import replace
 
 import pytest
 
 from afb.collectives.schedule import Scenario
-from afb.kpi.fluid import finish_time, predict_ratio
+from afb.kpi.fluid import expected_ratio, finish_time, predict_ratio
 from afb.lab.gen import load_fabric
 
 SPINES = ("spine1", "spine2", "spine3", "spine4")
@@ -111,3 +112,22 @@ def test_random_all_to_all_matches_the_spec_monte_carlo():
 def test_rail_ring_needs_no_spine_and_has_ratio_one():
     scn = Scenario(id="x", collective="ring_allreduce", cc_profile="paper", bytes=4 << 20)
     assert predict_ratio(scn, {}, FABRIC) == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize(
+    ("change", "want"),
+    [
+        ({}, 2.125),
+        ({"sport_mode": "worst"}, 4.0),
+        ({"sport_mode": "aware"}, 1.0),
+        ({"order": "rail"}, 1.0),
+        ({"qps_per_flow": 2}, 1.765),
+        ({"collective": "alltoall", "oversub": 2}, 1.80),
+        ({"collective": "alltoall", "oversub": 2, "sport_mode": "aware"}, 1.0),
+    ],
+)
+def test_expected_ratio_of_a_scenario_is_the_one_in_the_spec(change, want):
+    scn = Scenario(
+        id="x", collective="ring_allreduce", cc_profile="nocc-deep", bytes=4 << 20, order="flat"
+    )
+    assert expected_ratio(replace(scn, **change), FABRIC)[0] == pytest.approx(want, abs=0.03)

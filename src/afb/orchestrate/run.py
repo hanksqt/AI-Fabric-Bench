@@ -24,10 +24,10 @@ from afb.collectives.schedule import CONTROL_QP, Scenario, Transfer, schedule
 from afb.dcqcn.profiles import PROFILES, RTO_REFERENCE_NS, Profile, scale_time, scaled
 from afb.kpi import metrics
 from afb.kpi.roofline import roofline_s
-from afb.lab import counters, tc
+from afb.lab import calibrate, counters, tc
 from afb.lab.calibrate import current_rate, finish, owner, start_module
 from afb.lab.checks_bgp import kernel_multipath_width
-from afb.lab.frrjson import output, require_nodes
+from afb.lab.frrjson import container_name, output, require_nodes
 from afb.lab.gen import Fabric, load_fabric
 from afb.lab.probe import candidates, choose_sports, probe
 from afb.orchestrate.validate import did_not_finish, load_run, validate
@@ -142,10 +142,29 @@ def execute(fabric: Fabric, job: dict[str, Any]) -> dict[int, dict[str, Any]]:
     }
     limit = (job["deadline_ns"] - time.monotonic_ns()) / 1e9 + 30
     results = {}
-    for r, proc in agents.items():
-        _, stderr = proc.communicate(timeout=max(limit, 1))
-        results[r] = _read_result(folder, r, stderr)
+    try:
+        for r, proc in agents.items():
+            _, stderr = proc.communicate(timeout=max(limit, 1))
+            results[r] = _read_result(folder, r, stderr)
+    except BaseException:  # Ctrl-C too: agents live in the containers and would go on sending
+        for r, proc in agents.items():
+            proc.kill()
+            stop_agent(fabric.gpus[r].name, job["run_id"])
+        raise
     return results
+
+
+def stop_agent(node: str, run_id: str) -> None:
+    """End the agent of this run, if it still runs. The run id keeps every other one safe."""
+    argv = [
+        "docker",
+        "exec",
+        container_name(node),
+        "pkill",
+        "-f",
+        f"afb.agent .*/{run_id}/job.json",
+    ]
+    subprocess.run(argv, capture_output=True, timeout=10)
 
 
 def _read_result(folder: Path, rank: int, stderr: str) -> dict[str, Any]:
@@ -210,6 +229,14 @@ def kpi_code() -> str:
     return fingerprint("src/afb/kpi", "src/afb/orchestrate/validate.py")
 
 
+def calibration() -> dict[str, Any] | None:
+    """The tests the link rate passed. CI sets a rate by hand and has none."""
+    if not calibrate.FILE.exists():
+        return None
+    report = json.loads(calibrate.FILE.read_text())
+    return {"finished_at": report["finished_at"], **report["attempts"][-1]}
+
+
 def ecmp_widths(fabric: Fabric) -> dict[str, int]:
     """Next hops of each leaf toward the other leaf, the smallest over all remote GPUs."""
     widths = {}
@@ -241,7 +268,7 @@ def samplers(fabric: Fabric, run_id: str) -> Iterator[None]:
             finish(sw, proc, 30)
 
 
-def run_once(scn: Scenario, seed: int) -> Path:
+def run_once(scn: Scenario, seed: int, prefix: str = "") -> Path:
     """Run one scenario with one seed on the lab. Returns the folder with run.json."""
     fabric, rate = load_fabric(), current_rate()
     require_nodes(fabric.nodes)
@@ -272,7 +299,7 @@ def run_once(scn: Scenario, seed: int) -> Path:
     iteration_s = roofline_s(scn, rate) + scn.compute_ms / 1000
     before = snapshot(fabric)
     job = make_job(
-        f"{scn.id}-s{seed}-{datetime.now():%Y%m%dT%H%M%S}",
+        f"{prefix}{scn.id}-s{seed}-{datetime.now():%Y%m%dT%H%M%S}",
         transfers,
         qps,
         rate,
@@ -298,6 +325,7 @@ def run_once(scn: Scenario, seed: int) -> Path:
         "lab_code": lab_code(),
         "run_code": run_code(),
         "machine": json.loads((RUNS / "machine.json").read_text()),
+        "calibration": calibration(),
         "images": (ROOT / "images/images.lock").read_text().splitlines(),
         "sports": [[*qp, port] for qp, port in sports.items()],
         "probe_map": [[*key, spine] for key, spine in probe_map.items()],
