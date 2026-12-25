@@ -1,0 +1,4 @@
+# Cross-validation: a lab run again on the simulator, PFC off.
+kind: replay
+replay: ecmp-random-q1
+seeds: [1, 2, 3, 4, 5]

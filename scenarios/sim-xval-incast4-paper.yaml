@@ -1,0 +1,4 @@
+# Cross-validation: a lab run again on the simulator, PFC off.
+kind: replay
+replay: incast4-paper
+seeds: [1, 2, 3]

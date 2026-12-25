@@ -1,0 +1,10 @@
+# 5:1 incast into gpu00, and a victim flow to another GPU that shares gpu11's spine.
+kind: victim
+incast: {gpu10: null, gpu20: null, gpu11: spine1, gpu21: spine2, gpu31: spine3}
+target: gpu00
+victim: {src: gpu01, dst: gpu30, spine: spine1}
+profiles: {nodcqcn: nocc, tuned: tuned}
+duration_ms: 2000
+xoff: 20000
+xon: 10000
+seeds: [1]

@@ -1,0 +1,6 @@
+# 7:1 incast on a lossless fabric: PFC under tuned DCQCN. Simulator only.
+kind: replay
+replay: incast7-tuned  # same transfers, seeds and paths
+xoff: 20000
+xon: 10000
+seeds: [1, 2, 3]

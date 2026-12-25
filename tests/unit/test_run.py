@@ -73,7 +73,7 @@ def test_every_scenario_file_loads_under_its_own_name():
     files = sorted((run.ROOT / "scenarios").glob("*.yaml"))
     assert {"dcqcn-check-2to1", "converge-paper", "converge-tuned"} <= {f.stem for f in files}
     for f in files:
-        if f.stem != "suite":
+        if f.stem != "suite" and not f.stem.startswith("sim-"):  # those are for the simulator
             assert run.load_scenario(f.stem, load_fabric()).id == f.stem
 
 

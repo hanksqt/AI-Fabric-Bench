@@ -1,0 +1,11 @@
+# 8 senders into one switch port at the DCQCN paper's speed (draft Section 7.2).
+kind: star
+senders: 8
+rate_bps: 40000000000
+prop_ps: 500000  # 100 m of fibre
+host_ctrl_latency_ps: 1000000  # a hardware NIC, not our Python agents
+rto_ps: 67108864000  # InfiniBand timeout 14, 67 ms: a pause must never look like a loss
+duration_ms: 20
+xoff: 20000
+xon: 10000
+seeds: [1]
