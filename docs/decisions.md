@@ -30,7 +30,7 @@ The plan predicted 1.333 for path-aware ports. Each leaf has 12 flows for 4 upli
 
 ### Runs are reused by a hash of the code, not by commit
 
-`make bench` skips a run if the lab definition and the agent code are the same as today. With the commit id, a typo fix in the README would cost 5 hours. The `make check-pN` commands accept runs by older agent code on the same lab and say how many there were.
+`make bench` skips a run if the lab definition and the agent code are the same as today. With the commit id, a typo fix in the README would cost another 3 hours of measuring. The `make check-pN` commands accept runs by older agent code on the same lab and say how many there were.
 
 ### A run is also invalid if data and probes disagree
 
@@ -54,11 +54,11 @@ The drop counters of the switches also count ARP. ARP can't carry an ECN mark, s
 
 ### Incasts without congestion control may not finish
 
-With a 1 MB drop-tail queue and no DCQCN, the 4:1 and 7:1 incasts collapse. The receiver sends one NAK per missing packet, so when the resent packet is dropped too, only the 100 ms timeout helps. At 4:1 an iteration took about a minute where 0.7 s is ideal, and 7:1 finished none before the time limit. The plan wanted every run valid. I report these as "did not finish" with a lower bound, and they enter no mean. A run with any other profile that hangs still counts as a fault.
+With a 1 MB drop-tail queue and no DCQCN, the 4:1 and 7:1 incasts collapse. The receiver sends one NAK per missing packet, so when the resent packet is dropped too, only the 100 ms timeout helps. At 4:1 the three runs got through 3 to 6 of their 55 iterations in 163 seconds, where one should take 0.8 s, and at 7:1 no run finished even its first in 250 seconds. The plan wanted every run valid. I report these as "did not finish" with a lower bound, and they enter no mean. A run with any other profile that hangs still counts as a fault.
 
 ### The tuned profile missed its target of zero drops
 
-The plan wanted the tuned profile to be at least 40% faster than the published one at 4:1, with no drops. The published one turned out not to be slow, so there was nothing to be 40% faster than. The tuned one also lost 7 of 1.35 million packets, in one iteration where the queue reached its 1 MB limit. I left the profile as the plan has it and report the loss.
+The plan wanted the tuned profile to be at least 40% faster than the published one at 4:1, with no drops. The published one turned out not to be slow, so there was nothing to be 40% faster than. The tuned one also lost 5 of 1.35 million packets, in one iteration where the queue reached its 1 MB limit. With 7 senders it is slower than the published one and loses about 60,000 packets per run. I left the profile as the plan has it and report the loss.
 
 ### Simulated hosts are a little late
 
@@ -66,11 +66,23 @@ In my first simulator every host sent on a perfect clock. Equal senders then sta
 
 ### Two profiles can tie
 
-The plan wanted the simulator to put no control, the published profile and the tuned profile in the same order as the lab. In the lab the last two tie at 4:1: the tuned seeds (1.093 to 1.095) lie inside the range of the published ones (1.078 to 1.105). So the check compares the order of two profiles only when their lab seeds don't overlap, and it prints the ties.
+The plan wanted the simulator to put no control, the published profile and the tuned profile in the same order as the lab. In the lab the last two tie at 4:1: the tuned seeds (1.088 to 1.093) overlap the published ones (1.091 to 1.150). So the check compares the order of two profiles only when their lab seeds don't overlap, and it prints the ties.
 
 ### The simulator reads a few more settings than planned
 
 The input format also has the retransmission timeout, the admission window, headroom per port and `-` for a path without a switch (NVLink). Headroom is counted from the frame that crosses Xoff. Counted from Xoff itself, up to one more frame is needed.
+
+### Spraying hurts Go-Back-N less than I expected
+
+The plan was to show why RoCEv2 can't spray packets over several paths. Here it can, almost. All four paths are equally long, so a packet only overtakes another one when their queues differ, and Go-Back-N loses a few percent of the time. The cost is in the resends: a receiver that wants packets in order threw away tens of thousands of good ones per run, and the unordered receiver none. On a fabric with uneven paths or other traffic it should be worse. I haven't measured that.
+
+### A resend counts when the packet leaves
+
+My first counter added up what a rewind was going to resend. Sometimes an ACK then showed that part of it had arrived after all, so those packets never left, but they stayed in the count. Runs of the published DCQCN profile at 4:1 showed 139 to 301 resends and had really sent 6 to 12. Agents and simulator now count a packet when it is sent for the second time, and I repeated every run after that fix.
+
+### Checks don't write into the report
+
+The check of Phase 5 measures live every time. It used to store its runs under the names the report looks for, so running the checks changed REPORT.md. Its runs now have a prefix of their own, like the ones from `make rerun`.
 
 ## The original decisions
 

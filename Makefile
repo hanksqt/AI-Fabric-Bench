@@ -53,7 +53,7 @@ build/afbsim: $(wildcard sim/src/*)
 sim-test: sim ## the simulator against hand calculations
 	./build/afbsim --selftest all
 
-bench: sim ## run every scenario, about 4 hours (skips what this code already ran)
+bench: sim ## run every scenario, about 3 hours (skips what this code already ran)
 	$(UV) run afb bench --resume
 
 bench-quick: ## the lab scenarios with 3 seeds and 10 iterations, about 40 minutes
