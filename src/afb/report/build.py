@@ -31,6 +31,7 @@ FAN_IN = (2, 4, 7)
 CC_PROFILES = ("nocc", "nocc-deep", "late", "paper", "tuned", "admission")
 KMIN = (5_000, 100_000, 1_000_000, 5_000_000)
 STAR = (2, 4, 8, 16, 32, 64)
+ACCOUNTING = "dcqcn-check-2to1"  # no warm-up, so its ratio is the slow start and never the same
 TARGET_PORT = "leaf0 eth5"  # the way into gpu00, where every incast meets
 
 # The Python prototype written for the spec (Section 2.5 item 4), before anything here existed.
@@ -50,7 +51,7 @@ type Runs = dict[str, list[Record]]
 
 @dataclass(frozen=True)
 class Column:
-    """label is None for names, settings and predictions, never for a measured value."""
+    """label is None for names and settings, never for a result or a prediction."""
 
     title: str
     label: str | None
@@ -238,7 +239,11 @@ def ratio_table(names: Sequence[str], runs: Runs, fabric: Fabric) -> list[str]:
     columns = [
         Column("Scenario", None, lambda x: x[0]),
         Column("Seeds", None, lambda x: seeds(x[1])),
-        Column("Predicted ratio", None, lambda x: f"{x[4][0]:.3f} ({x[4][1]})" if x[4] else "none"),
+        Column(
+            "Predicted ratio",
+            SIMULATED,
+            lambda x: f"{x[4][0]:.3f} ({x[4][1]})" if x[4] else "none",
+        ),
         Column("JCT ratio, mean", EMULATED, lambda x: ratio_of(x[1], digits=3)),
         Column(
             "SD",
@@ -312,7 +317,7 @@ def ecmp(runs: Runs, fabric: Fabric) -> list[str]:
         Column("Scenario", None, lambda n: n),
         Column(
             "Predicted for the paths taken",
-            None,
+            SIMULATED,
             lambda n: f"{mean(runs[n], lambda k: k['fluid_ratio']):.3f}",
         ),
         Column("JCT ratio", EMULATED, lambda n: f"{fmean(ratios(runs[n])):.3f}"),
@@ -462,8 +467,11 @@ def surprises(runs: Runs) -> list[str]:
 
 
 def congestion(runs: Runs, fabric: Fabric) -> list[str]:
-    names = [n for n in load_suite()["congestion"] if not n.startswith("converge")]
+    names = [
+        n for n in load_suite()["congestion"] if not n.startswith("converge") and n != ACCOUNTING
+    ]
     scn = load_scenario("incast4-paper", fabric)
+    counted = runs[ACCOUNTING][0]["kpi"]
     deep = drain_ns("nocc-deep", runs["incast4-paper"][0]["rate_bps"]) / 1e6
     return [
         "## Congestion control under incast",
@@ -476,6 +484,10 @@ def congestion(runs: Runs, fabric: Fabric) -> list[str]:
         "",
         *ratio_table(names, runs, fabric),
         *flagged(names, runs, fabric),
+        f"`{ACCOUNTING}` has no ratio because it only checks the accounting. In its run the switch "
+        f"marked {sum(counted['ecn_marks'].values())} packets {REAL} and the receiver counted "
+        f"{counted['ce_seen']} {EMULATED}.",
+        "",
         "The predictions marked prototype come from a Python model written before the lab existed.",
         "",
         *surprises(runs),
@@ -582,7 +594,7 @@ def notes(runs: Runs, fabric: Fabric) -> list[str]:
     )
     cut_ms = fmean(
         k["ce_to_rate_cut_median_ns"] / 1e6
-        for name in ("dcqcn-check-2to1", "incast4-paper", "incast4-tuned")
+        for name in (ACCOUNTING, "incast4-paper", "incast4-tuned")
         for k in kpis(runs[name])
     )
     cnp_ms = scaled(PROFILES["paper"], rate).cnp_interval_ns / 1e6
@@ -611,6 +623,17 @@ def notes(runs: Runs, fabric: Fabric) -> list[str]:
     ]
 
 
+def in_short(reasons: Sequence[str]) -> str:
+    """One line with an example of every kind of reason. Of a traceback, only its last line."""
+    kinds: dict[str, list[str]] = {}
+    for reason in reasons:
+        who, _, rest = reason.strip().partition(" Traceback ")
+        line = f"{who} {rest.splitlines()[-1].strip()}" if rest else who
+        kinds.setdefault(re.sub(r"\d+", "#", line), []).append(line)
+    more = {k: f" (and {len(v) - 1} like it)" if len(v) > 1 else "" for k, v in kinds.items()}
+    return "; ".join(f"{v[0]}{more[k]}" for k, v in kinds.items())
+
+
 def rejected() -> list[str]:
     current, older = invalid_runs()
     out = ["## Invalid runs", ""]
@@ -619,7 +642,7 @@ def rejected() -> list[str]:
         "data took other paths than the probes. None of them enters a number above.",
         "",
     ]
-    out += [f"- `{r['run_id']}`: {'; '.join(r['reasons'][:3])}" for r in current]
+    out += [f"- `{r['run_id']}`: {in_short(r['reasons'])} {REAL}" for r in current]
     out += [] if current else ["This version of the code produced none."]
     out += ["", f"Earlier versions of the code produced {older}, not listed here.", ""]
     return out
@@ -632,6 +655,8 @@ def every_run(runs: Runs) -> list[str]:
         k = r["kpi"]
         if cut_off([r]):
             return (f"`{r['run_id']}`", ratio_of([r]), no_end([r]), "", "", "")
+        if r["scenario"]["id"] == ACCOUNTING:
+            return (f"`{r['run_id']}`", "accounting only", "", "", "", "")
         if "jct" not in k:
             return (f"`{r['run_id']}`", "", "", "", "", "")
         times = (f"{1000 * k['jct'][p]:.1f}" for p in ("mean", "p50", "p95", "p99"))

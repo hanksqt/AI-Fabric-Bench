@@ -6,7 +6,7 @@ from dataclasses import asdict
 
 import pytest
 
-from afb.checks.p10 import unlabelled
+from afb.checks.p10 import complete, unlabelled
 from afb.lab.gen import load_fabric
 from afb.orchestrate import run as lab_runs
 from afb.orchestrate import suite
@@ -38,7 +38,8 @@ def lab_kpi(scn, rng):
         "uplinks": {"leaf0": {**links, "planned_mmr": None, "mmr": None}, "leaf1": links},
         "drops": {"leaf0 eth5": 12},
         "lost_data": 11,
-        "ecn_marks": {},
+        "ecn_marks": {"leaf0 eth5": 520},
+        "ce_seen": 520,
         "agents": dict.fromkeys(
             ("tx_packets", "retx_packets", "naks_rx", "rto_events", "cnps_sent"), 3000
         ),
@@ -147,6 +148,19 @@ def test_the_report_is_complete_labelled_and_the_same_every_time(runs):
     assert unlabelled(text) == []
 
 
+def test_the_check_does_not_call_a_run_without_an_end_valid(runs):
+    ok, detail = complete()
+    assert ok and "252/252" in detail and "6 of them did not finish" in detail
+
+
+def test_a_scenario_that_only_counts_marks_has_no_ratio_in_the_report(runs):
+    text = build.build()
+    assert rows(text, "dcqcn-check-2to1 | 1") == []
+    (line,) = rows(text, "`dcqcn-check-2to1-s1-20270101T000000`")
+    assert "accounting only" in line and not any(ch == "." for ch in line)
+    assert "marked 520 packets [REAL] and the receiver counted 520 [EMULATED]" in text
+
+
 def test_a_missing_run_is_an_error_and_not_a_smaller_table(runs):
     (runs / "ecmp-worst-s2-20270101T000000/run.json").unlink()
     with pytest.raises(SystemExit, match=r"1 runs missing .*ecmp-worst seed 2"):
@@ -156,11 +170,41 @@ def test_a_missing_run_is_an_error_and_not_a_smaller_table(runs):
 def test_an_invalid_run_is_listed_with_its_reason_and_not_counted(runs):
     path = runs / "ring-rail-s1-20270101T000000/run.json"
     record = json.loads(path.read_text())
-    record |= {"valid": False, "reasons": ["host CPU idle 3%"], "kpi": {}}
+    record |= {"valid": False, "reasons": ["rank 7 loop lag 6.3 ms"], "kpi": {}}
     put(runs, record | {"run_id": "ring-rail-s1-20270102T000000"})
     text = build.build()
-    assert "- `ring-rail-s1-20270102T000000`: host CPU idle 3%" in text
+    assert "- `ring-rail-s1-20270102T000000`: rank 7 loop lag 6.3 ms [REAL]" in text
+    assert unlabelled(text) == []
     assert "ring-rail-s1-20270101T000000" in text
+
+
+def test_every_kind_of_reason_is_told_once_and_in_one_line():
+    crash = "Traceback (most recent call last):\n  File x\nOSError: Address already in use\n"
+    reasons = [f"rank {r}: timed out: {39 + r} sends open" for r in range(8)]
+    reasons += [f"rank 1: {crash}", f"rank 2: {crash}", "gpu01 SndbufErrors rose by 73273"]
+    assert build.in_short(reasons) == (
+        "rank 0: timed out: 39 sends open (and 7 like it); "
+        "rank 1: OSError: Address already in use (and 1 like it); "
+        "gpu01 SndbufErrors rose by 73273"
+    )
+
+
+def test_a_rejected_run_is_judged_again_by_the_gates_of_today(runs, monkeypatch):
+    path = runs / "ring-rail-s1-20270101T000000/run.json"
+    old = json.loads(path.read_text()) | {"run_id": "ring-rail-s1-20260601T000000"}
+    put(runs, old | {"valid": False, "reasons": ["a rule of old"], "kpi_code": "older"})
+    monkeypatch.setattr(suite, "judge", lambda folder: put(runs, old))
+    assert suite.invalid_runs() == ([], 0)
+
+
+def test_a_run_from_before_the_gates_was_never_rejected(runs):
+    path = runs / "ring-rail-s1-20270101T000000/run.json"
+    record = json.loads(path.read_text())
+    for field in ("valid", "reasons", "run_code"):
+        del record[field]
+    put(runs, record | {"run_id": "ring-rail-s1-20260101T000000"})
+    assert suite.invalid_runs() == ([], 0)
+    assert "Earlier versions of the code produced 0" in build.build()
 
 
 def rows(text, start):
@@ -224,6 +268,8 @@ def test_a_number_without_a_label_is_found():
     table = "| Scenario | JCT ratio |\n| --- | --- |\n| ring | 1.02 |\n"
     head = "# x\n\n## Baseline\n\n"
     assert unlabelled(head + table) == ["Baseline: column JCT ratio"]
+    predicted = table.replace("JCT ratio", "Predicted ratio")
+    assert unlabelled(head + predicted) == ["Baseline: column Predicted ratio"]
     assert unlabelled(head + table.replace("JCT ratio", "JCT ratio [EMULATED]")) == []
     assert unlabelled(head + "The mean ratio is 1.02 here.\n") == [
         "Baseline: The mean ratio is 1.02 here."

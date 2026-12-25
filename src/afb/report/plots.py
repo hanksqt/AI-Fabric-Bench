@@ -73,7 +73,15 @@ def ecmp_by_q(runs: Runs) -> None:
     x = list(range(len(QPS)))
     fig, (ax,) = canvas(6.4, 4)
     ax.grid(axis="y", color=GRID, linewidth=0.8)
-    ax.plot(x, want, color=HUES[1], linewidth=2, marker="o", markersize=7, label="fluid model")
+    ax.plot(
+        x,
+        want,
+        color=HUES[1],
+        linewidth=2,
+        marker="o",
+        markersize=7,
+        label=f"fluid model {SIMULATED}",
+    )
     means = [s["mean"] for s in stats]
     bars = [[m - s["ci95"][0] for m, s in zip(means, stats, strict=True)]]
     bars += [[s["ci95"][1] - m for m, s in zip(means, stats, strict=True)]]
@@ -122,7 +130,7 @@ def ecmp_fluid(runs: Runs) -> None:
     ax.plot([0.9, top], [0.9, top], color=QUIET, linewidth=1.5, dashes=(6, 4))
     ax.annotate(
         "measured = predicted",
-        (top * 0.8, top * 0.8),
+        (top * 0.66, top * 0.66),
         xytext=(8, -14),
         textcoords="offset points",
         color=QUIET,
@@ -142,7 +150,7 @@ def ecmp_fluid(runs: Runs) -> None:
     ax.set_xlim(0.9, top)
     ax.set_ylim(0.9, top)
     ax.set_aspect("equal")
-    name_axes(ax, "Ratio predicted from the probed paths", "Measured JCT ratio")
+    name_axes(ax, f"Ratio predicted from the probed paths {SIMULATED}", "Measured JCT ratio")
     title(ax, "Measured against predicted, run by run", f"One dot per run, no DCQCN {EMULATED}")
     key(ax, loc="upper left")
     save(fig, "ecmp_fluid")

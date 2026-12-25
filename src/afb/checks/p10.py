@@ -19,10 +19,10 @@ RERUN = ("ring-rail", 1)
 LABEL = re.compile(r"\[(REAL|EMULATED|SIMULATED)\]")
 # Sections about the setup, not about results.
 SETUP = {"Ranks and rails", "Scaling", "Machine and versions", "Read this before quoting a number"}
-# Columns that name a run or say what was asked for or expected.
+# Columns that name a run or say what was asked for.
 NAMES = {
     *("Scenario", "Seeds", "Seed", "Run", "Repeats", "Profile", "Kmin", "Senders", "DCQCN", "PFC"),
-    *("Lab scenario", "Predicted ratio", "Predicted for the paths taken", "Watched for, s"),
+    *("Lab scenario", "Watched for, s"),
     *("Test", "Passed"),
 }
 
@@ -56,6 +56,8 @@ def complete() -> tuple[bool, str]:
     runs, missing = stored_runs(fabric())
     n = sum(map(len, runs.values()))
     detail = f"{n}/{n + len(missing)} scenario and seed pairs in suite.yaml have a valid run"
+    if endless := sum(bool(r.get("did_not_finish")) for group in runs.values() for r in group):
+        detail += f", {endless} of them did not finish because the incast collapsed"
     return not missing, "; missing ".join([detail, *missing[:3]])
 
 
