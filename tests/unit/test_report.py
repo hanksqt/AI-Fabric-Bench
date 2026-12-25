@@ -184,6 +184,18 @@ def test_an_invalid_run_is_listed_with_its_reason_and_not_counted(runs):
     assert "ring-rail-s1-20270101T000000" in text
 
 
+@pytest.mark.parametrize("made_by", ["make rerun", "make check-p5", "make bench-quick"])
+def test_a_rejected_run_that_is_not_from_the_benchmark_does_not_change_the_report(runs, made_by):
+    before = build.build()
+    path = runs / "ring-rail-s1-20270101T000000/run.json"
+    record = json.loads(path.read_text()) | {"valid": False, "reasons": ["late"], "kpi": {}}
+    prefix = {"make rerun": "rerun-", "make check-p5": "check-"}.get(made_by, "")
+    if made_by == "make bench-quick":
+        record["scenario"]["iterations"] = 10
+    put(runs, record | {"run_id": f"{prefix}ring-rail-s1-20270102T000000"})
+    assert build.build() == before
+
+
 def test_every_kind_of_reason_is_told_once_and_in_one_line():
     crash = "Traceback (most recent call last):\n  File x\nOSError: Address already in use\n"
     reasons = [f"rank {r}: timed out: {39 + r} sends open" for r in range(8)]

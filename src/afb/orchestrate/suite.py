@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import asdict, replace
 from statistics import fmean
 from typing import Any
 
@@ -60,8 +60,11 @@ def stored_runs(fabric: Fabric) -> tuple[dict[str, list[Record]], list[str]]:
 
 
 def invalid_runs() -> tuple[list[Record], int]:
-    """(rejected runs of today's code, how many older versions of the code had rejected)."""
-    rejected = []
+    """(rejected runs of today's code, how many older versions of the code had rejected).
+
+    Reruns, live checks and quick runs are not part of the benchmark, so they are not listed.
+    """
+    fabric, rejected = load_fabric(), []
     for path in sorted(RUNS.glob("*/run.json")):
         record = json.loads(path.read_text())
         if not record.get("valid") and record.get("run_code") == run_code():
@@ -71,7 +74,15 @@ def invalid_runs() -> tuple[list[Record], int]:
         if "valid" in record and not usable(record):  # the first runs of all were never judged
             rejected.append(record)
     current = [r for r in rejected if r.get("run_code") == run_code()]
-    return current, len(rejected) - len(current)
+    names = {name for section in load_suite().values() for name in section if not is_sim(name)}
+    planned = {name: json.loads(json.dumps(asdict(load_scenario(name, fabric)))) for name in names}
+    listed = [
+        r
+        for r in current
+        if r["run_id"].startswith(r["scenario"]["id"])  # others have a prefix, such as rerun-
+        and r["scenario"] == planned.get(r["scenario"]["id"])
+    ]
+    return listed, len(rejected) - len(current)
 
 
 def bench(resume: bool = True, quick: bool = False, say: Callable[[str], None] = print) -> int:
