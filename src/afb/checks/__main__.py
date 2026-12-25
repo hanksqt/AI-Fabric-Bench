@@ -1,4 +1,4 @@
-"""python -m afb.checks pN runs one phase; "all" runs every phase built so far."""
+"""python -m afb.checks pN runs one phase, all runs every phase, ci the smoke test of CI."""
 
 from __future__ import annotations
 
@@ -15,8 +15,8 @@ def phases() -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 1 or argv[0] not in [*phases(), "all"]:
-        print(f"usage: python -m afb.checks {{{'|'.join(phases())}|all}}", file=sys.stderr)
+    if len(argv) != 1 or argv[0] not in [*phases(), "all", "ci"]:
+        print(f"usage: python -m afb.checks {{{'|'.join(phases())}|all|ci}}", file=sys.stderr)
         return 64
     wanted = phases() if argv[0] == "all" else argv
     return max(run_checks(p, importlib.import_module(f"afb.checks.{p}").CHECKS) for p in wanted)

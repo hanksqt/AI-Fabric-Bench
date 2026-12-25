@@ -14,6 +14,7 @@ from afb.checks.p3 import pytest_passes
 from afb.checks.report import Check
 from afb.orchestrate.run import ensure, load_scenario, reused, usable
 from afb.orchestrate.validate import load_run
+from afb.report.build import incast_tables
 
 FAN_IN = (2, 4, 7)
 PROFILES = ("nocc", "nocc-deep", "late", "paper", "tuned", "admission")
@@ -198,37 +199,6 @@ def admission() -> tuple[bool, str]:
     )
 
 
-COLUMNS: tuple[tuple[str, Callable[[Record], float], str], ...] = (
-    ("JCT ratio", lambda k: k["jct_ratio"], ".2f"),
-    ("without compute", lambda k: k["comm_ratio"], ".2f"),
-    ("first iteration", lambda k: k["warmup_comm_ratios"][0], ".2f"),
-    ("data lost", lambda k: k["lost_data"], ".0f"),
-    ("retransmits", lambda k: k["agents"]["retx_packets"], ".0f"),
-    ("NAKs", lambda k: k["agents"]["naks_rx"], ".0f"),
-    ("RTOs", lambda k: k["agents"]["rto_events"], ".0f"),
-    ("ECN marks", lambda k: sum(k["ecn_marks"].values()), ".0f"),
-    ("CNPs", lambda k: k["agents"]["cnps_sent"], ".0f"),
-    ("queue p99 KB", lambda k: k["queues"][PORT]["p99"] / 1000, ".0f"),
-    ("queue peak KB", lambda k: peak(k) / 1000, ".0f"),
-    ("delay p50 ms", lambda k: k["delay_us"]["p50"] / 1000, ".1f"),
-    ("delay p99 ms", lambda k: k["delay_us"]["p99"] / 1000, ".1f"),
-)
-
-
-def table(title: str, rows: dict[str, str]) -> list[str]:
-    lines = [f"## {title}", "", "| Profile | " + " | ".join(c for c, _, _ in COLUMNS) + " |"]
-    lines.append("|---" * (len(COLUMNS) + 1) + "|")
-    for label, name in rows.items():
-        if cut := collapsed(name):
-            least = [min(k[key] for k in cut) for key in ("jct_ratio_above", "comm_ratio_above")]
-            cells = [f"above {x:.0f}" for x in least] + ["did not finish"]
-            cells += [format(fmean(value(k) for k in cut), spec) for _, value, spec in COLUMNS[3:]]
-        else:
-            cells = [format(mean(name, value), spec) for _, value, spec in COLUMNS]
-        lines.append(f"| {label} | " + " | ".join(cells) + " |")
-    return [*lines, ""]
-
-
 def summary() -> tuple[None, str]:
     lines = [
         "# Incast into gpu00: means over seeds 1 to 3",
@@ -241,10 +211,7 @@ def summary() -> tuple[None, str]:
         "three times the ideal duration plus 30 s, with the senders still resending.",
         "",
     ]
-    for n in FAN_IN:
-        lines += table(f"{n}:1", {p: f"incast{n}-{p}" for p in PROFILES})
-    by_kmin = {f"{k // 1000} KB": f"sweep-kmin-{k}" for k in KMIN}
-    lines += table("4:1, paper timers, by Kmin", by_kmin)
+    lines += incast_tables({name: list(filter(usable, group)) for name, group in runs().items()})
     SUMMARY.write_text("\n".join(lines))
     return None, f"{SUMMARY.relative_to(RUNS.parent)} written"
 
