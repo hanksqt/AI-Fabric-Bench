@@ -82,7 +82,7 @@ My first counter added up what a rewind was going to resend. Sometimes an ACK th
 
 ### Checks don't write into the report
 
-The check of Phase 5 measures live every time. It used to store its runs under the names the report looks for, so running the checks changed REPORT.md. Its runs now have a prefix of their own, like the ones from `make rerun`.
+The check of Phase 5 measures live every time. It used to store its runs under the names the report looks for, so running the checks changed REPORT.md. Its runs now have a prefix of their own, like the ones from `make rerun`. Before the first release I found one more hole: when such a run was rejected, it still showed up under Invalid runs. Now only runs that belong to the benchmark are listed.
 
 ## The original decisions
 
@@ -102,7 +102,7 @@ The check of Phase 5 measures live every time. It used to store its runs under t
 
 - Choice: 100 Mbit/s fabric links by default, stepping down to 50 or 25 Mbit/s if the Phase 2 bottleneck test fails.
 - Alternative: 1 Gbit/s links.
-- Reason: measured at 100 Mbit/s, the HTB-shaped link delivered 100.01 Mbit/s of frames with the sender at 9% and the receiver at 24% of a core. Eight agents at full duplex plus kernel forwarding fit a laptop only at this rate. Time dilation (D4) keeps the dynamics.
+- Reason: measured at 100 Mbit/s, the HTB-shaped link delivered 100.01 Mbit/s of frames with the sender at 9% and the receiver at 24% of a core. Eight agents at full duplex plus kernel forwarding fit this PC only at this rate. Time dilation (D4) keeps the dynamics.
 
 ### D4 Time scaling
 
@@ -186,7 +186,7 @@ The check of Phase 5 measures live every time. It used to store its runs under t
 
 - Choice: the host CLI starts agents with `docker exec` and exchanges job and result files through a bind-mounted run directory.
 - Alternative: a control protocol over the management network.
-- Reason: no listening control port to build, secure or debug; `docker exec` behaves the same on the laptop and on CI runners; and the files form a complete audit trail of every run.
+- Reason: no listening control port to build, secure or debug; `docker exec` behaves the same on the PC and on CI runners; and the files form a complete audit trail of every run.
 
 ### D18 Clock
 

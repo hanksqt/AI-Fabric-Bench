@@ -440,7 +440,8 @@ def surprises(runs: Runs) -> list[str]:
             "packet. When the resent packet is dropped as well, only the timeout helps, and four "
             "senders at line rate drop most of what they resend. Each of these runs was cut off "
             "at three times its ideal duration plus 30 s. Their ratio is a lower bound, and they "
-            "are in no other mean.",
+            "are in no other mean. Packets that still waited in a queue at that moment count as "
+            "lost.",
             "",
         ]
     paper, longer = runs["incast4-paper"], runs["incast4-paper-8m"]

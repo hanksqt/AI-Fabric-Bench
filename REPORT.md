@@ -129,7 +129,7 @@ CV above 5%: incast4-nocc-deep, incast7-nocc-deep (cause not isolated).
 
 The predictions marked prototype come from a Python model written before the lab existed.
 
-Without an end: `incast4-nocc`, `incast7-nocc`. The receiver sends one NAK per missing packet. When the resent packet is dropped as well, only the timeout helps, and four senders at line rate drop most of what they resend. Each of these runs was cut off at three times its ideal duration plus 30 s. Their ratio is a lower bound, and they are in no other mean.
+Without an end: `incast4-nocc`, `incast7-nocc`. The receiver sends one NAK per missing packet. When the resent packet is dropped as well, only the timeout helps, and four senders at line rate drop most of what they resend. Each of these runs was cut off at three times its ideal duration plus 30 s. Their ratio is a lower bound, and they are in no other mean. Packets that still waited in a queue at that moment count as lost.
 
 The published DCQCN settings did not over-react here, although the prototype said they would: 4:1 takes 1.11 [EMULATED] times the ideal time, and 1.08 [EMULATED] with 8 MiB per sender. Only the first iteration is slow, 3.56 [EMULATED]. A queue pair starts with alpha = 1, and what it has learned by then stays with it for the rest of the run.
 
