@@ -3,6 +3,7 @@
 import json
 import shutil
 import subprocess
+from dataclasses import replace
 
 import pytest
 
@@ -126,6 +127,14 @@ def test_jitter_delays_frames_by_at_most_that_much_and_loses_none(simulate):
     assert (
         simulate(text(INCAST, path, transfers=one, jitter_ps=jitter)).transfers == rough.transfers
     )
+
+
+def test_resent_packets_are_the_ones_sent_beyond_what_the_transfers_need(simulate):
+    small = replace(INCAST, cc_profile="nocc")
+    three = [Transfer(i, src, 0, 1 << 20) for i, src in enumerate((2, 4, 6))]
+    out = simulate(text(small, {}, transfers=three))
+    resent = [q["retx_packets"] for q in out.qps.values()]
+    assert resent == [q["tx_packets"] - 1024 for q in out.qps.values()] and sum(resent) > 0
 
 
 def test_the_simulator_reads_what_the_exporter_writes(simulate):

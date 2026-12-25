@@ -194,6 +194,21 @@ def test_an_ack_beyond_the_rewind_point_skips_ahead():
     assert sent > 33
 
 
+def test_only_packets_that_really_left_twice_count_as_resent():
+    req = requester()
+    req.post(1, 1000 * KIB, 0)
+    for t in range(0, 40_000, 1000):
+        drain(req, t + 14)
+    req.poll_timers(RTO + 100_000)
+    assert req.counters()["retx_packets"] == 0  # rewound to packet 0, nothing sent yet
+    req.on_ack(32, 0, RTO + 100_001)  # 0 to 32 had arrived after all
+    before = req.counters()["tx_packets"]
+    late = [psn for t in range(0, 30_000, 1000) for psn in drain(req, RTO + 200_000 + t)]
+    again = sum(psn < before for psn in late)
+    assert late[0] == 33 and again == before - 33
+    assert req.counters()["retx_packets"] == again
+
+
 def test_stale_and_impossible_replies_change_nothing():
     req = requester()
     req.post(1, 100 * KIB, 0)

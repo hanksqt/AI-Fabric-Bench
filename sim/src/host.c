@@ -31,7 +31,6 @@ void host_rto(Sim *s, Qp *q) {
     q->rto_pending = false;
     if (q->acked_psn < q->next_psn && s->now - q->last_progress >= s->rto_ps) {
         q->rto_events++;
-        q->retx_packets += q->next_psn - q->acked_psn;
         q->next_psn = q->acked_psn;
         q->last_progress = s->now;
         port_send(s, q->path[0]);
@@ -60,6 +59,7 @@ static Packet *build(Sim *s, Qp *q) {
 static Packet *next_packet(Sim *s, Qp *q) {
     Packet *k = build(s, q);
     if (q->acked_psn == q->next_psn) q->last_progress = s->now; /* the timeout starts here */
+    if (q->next_psn < q->sent_psn) q->retx_packets++;
     q->next_psn++;
     if (q->next_psn > q->sent_psn) q->sent_psn = q->next_psn;
     q->tx_packets++;
@@ -222,7 +222,6 @@ static void on_nak(Qp *q, int64_t psn) {
     if (psn < q->acked_psn || psn >= q->next_psn || psn == q->last_nak) return;
     q->last_nak = psn;
     q->naks_rx++;
-    q->retx_packets += q->next_psn - psn;
     q->next_psn = psn;
 }
 

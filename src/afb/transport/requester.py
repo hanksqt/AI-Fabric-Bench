@@ -31,6 +31,8 @@ class _Message:
 
 
 class Requester:
+    window = WINDOW
+
     def __init__(
         self, qpn: int, peer_qpn: int, line_bps: int, rate_ctl: RateControl, rto_ns: int
     ) -> None:
@@ -70,17 +72,17 @@ class Requester:
 
     def _sendable(self) -> bool:
         end = min(self._end_psn, self.psn_limit)
-        return self.next_psn < end and self.next_psn - self.acked_psn < WINDOW
+        return self.next_psn < end and self.next_psn - self.acked_psn < self.window
 
     def next_packet(self, now_ns: int) -> OutPacket | None:
         """The next data packet if one is due, else None. A returned packet counts as sent."""
         if now_ns < self.next_tx_ns or not self._sendable():
             return None
-        psn = self.next_psn
+        psn = self._take()
         packet = self._build(psn)
         if self.acked_psn == psn:
             self.last_progress_ns = now_ns  # nothing was in flight: the timeout starts here
-        self.next_psn = psn + 1
+        self._counters["retx_packets"] += psn < self._sent_psn
         self._sent_psn = max(self._sent_psn, self.next_psn)
 
         size = packet.frame_bytes
@@ -90,6 +92,10 @@ class Requester:
         gap = int(size * 8e9 / min(self.line_bps, self.rate_ctl.rate_bps(now_ns)))
         self.next_tx_ns = max(self.next_tx_ns, now_ns - MAX_LAG_FRAMES * gap) + gap
         return packet
+
+    def _take(self) -> int:
+        self.next_psn += 1
+        return self.next_psn - 1
 
     def _build(self, psn: int) -> OutPacket:
         while self._messages[self._sending].last < psn:
@@ -132,7 +138,6 @@ class Requester:
             return
         self._last_nak = psn
         self._counters["naks_rx"] += 1
-        self._counters["retx_packets"] += self.next_psn - psn
         self.next_psn = psn
 
     def on_grant(self, limit: int) -> None:
@@ -148,7 +153,6 @@ class Requester:
     def poll_timers(self, now_ns: int) -> None:
         if self.acked_psn < self.next_psn and now_ns - self.last_progress_ns >= self.rto_ns:
             self._counters["rto_events"] += 1
-            self._counters["retx_packets"] += self.next_psn - self.acked_psn
             self.next_psn = self.acked_psn
             self.last_progress_ns = now_ns
 
